@@ -9,6 +9,9 @@ dependencies = [
     "pydantic-settings",
     "python-dotenv",
     "uvicorn[standard]",
+    "sqlalchemy>=2.0",
+    "alembic",
+    "psycopg[binary]",
 ]
 
 [build-system]
