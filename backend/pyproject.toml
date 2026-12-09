@@ -1,0 +1,39 @@
+[project]
+name = "knowledge-ai-backend"
+version = "0.1.0"
+description = "Company Knowledge base with AI search"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "pydantic",
+    "pydantic-settings",
+    "python-dotenv",
+    "uvicorn[standard]",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project.optional-dependencies]
+dev = [
+    "httpx",
+    "pre-commit",
+    "pytest",
+    "ruff",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+# E = style errors, F = real bugs (unused imports, undefined names, etc.), I = import formatting issues, UP = unused variables and parameters, B = best practices
+select = ["E", "F", "I", "UP", "B"]
