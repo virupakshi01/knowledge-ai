@@ -12,6 +12,10 @@ dependencies = [
     "sqlalchemy>=2.0",
     "alembic",
     "psycopg[binary]",
+    "pwdlib[argon2]",   # hashing passwords safely
+    "pyjwt",            # create and check JSON Web Token handling
+    "python-multipart", # lets the login endpoint read form data
+    "email-validator",  # checks that email addresses are valid
 ]
 
 [build-system]

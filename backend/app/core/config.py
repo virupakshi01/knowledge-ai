@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     debug: bool = True
     api_v1_prefix: str = "/api/v1"
     database_url: str = "postgresql+psycopg://knowledge:knowledge@localhost:5432/knowledge_ai"
+    jwt_secret_key: str = "dev-only-secret-key-01234"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 30
 
     model_config = SettingsConfigDict(
         env_file=".env",
