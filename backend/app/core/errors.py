@@ -12,3 +12,15 @@ class NotFoundError(AppError):
 
 class ConflictError(AppError):
     status_code = 409
+
+
+class PermissionDeniedError(AppError):
+    status_code = 403
+
+
+class FileTooLargeError(AppError):
+    status_code = 413
+
+
+class UnsupportedFileTypeError(AppError):
+    status_code = 415

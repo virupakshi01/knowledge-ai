@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "dev-only-secret-key-01234"
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
+    storage_dir: str = "storage"
+    max_upload_mb: int = 20
 
     model_config = SettingsConfigDict(
         env_file=".env",

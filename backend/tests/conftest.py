@@ -1,4 +1,10 @@
+"""Shared test setup. pytest loads this file automatically.
+Each test gets a fresh, empty in-memory SQLite database, so tests are fast, need no Docker,
+and can't affect each other. The app's get_db is swapped for one that uses this database.
+"""
+
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,10 +16,18 @@ import app.models  # noqa: F401
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from app.services.storage import LocalStorage, get_storage
 
 
 @pytest.fixture
-def client() -> Generator[TestClient, None, None]:
+def storage_dir(tmp_path: Path) -> Path:
+    """A temporary folder for uploaded files; pytest deletes it after the test."""
+    return tmp_path / "storage"
+
+
+@pytest.fixture
+def client(storage_dir: Path) -> Generator[TestClient, None, None]:
+    # StaticPool + check_same_thread=False: one shared in-memory database for the whole test.
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -28,6 +42,7 @@ def client() -> Generator[TestClient, None, None]:
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_storage] = lambda: LocalStorage(storage_dir)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -40,6 +55,7 @@ def signup(
     slug: str = "acme",
     password: str = "s3cret-pass",
 ) -> str:
+    """Create an organization + org admin and return their token."""
     response = client.post(
         "/auth/signup",
         json={
@@ -62,3 +78,33 @@ def login(client: TestClient, email: str, password: str) -> str:
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def add_department(client: TestClient, admin_token: str, name: str) -> str:
+    response = client.post("/departments", json={"name": name}, headers=auth(admin_token))
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def add_user(
+    client: TestClient,
+    admin_token: str,
+    email: str,
+    role: str = "employee",
+    department_id: str | None = None,
+    password: str = "user-pass-123",
+) -> str:
+    """Create a user and return their login token."""
+    response = client.post(
+        "/users",
+        json={
+            "email": email,
+            "full_name": email.split("@")[0].title(),
+            "password": password,
+            "role": role,
+            "department_id": department_id,
+        },
+        headers=auth(admin_token),
+    )
+    assert response.status_code == 201, response.text
+    return login(client, email, password)
