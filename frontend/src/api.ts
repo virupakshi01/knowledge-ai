@@ -1,0 +1,187 @@
+// Every call to the backend goes through this file.
+import type { Department, DocumentItem, User } from './types'
+
+// Dev-only: set VITE_MOCK_API=true in frontend/.env.local to click through the UI
+// with canned data when the FastAPI backend isn't running. Never set in production.
+const MOCK = import.meta.env.VITE_MOCK_API === 'true'
+
+const TOKEN_KEY = 'knowledge-ai-token'
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+// FastAPI errors look like {"detail": "..."} or, for validation (422), {"detail": [{msg: "..."}]}.
+async function readError(response: Response): Promise<string> {
+  try {
+    const body = await response.json()
+    if (typeof body.detail === 'string') return body.detail
+    if (Array.isArray(body.detail)) {
+      return body.detail.map((d: { msg: string }) => d.msg).join(', ')
+    }
+  } catch {
+    // not JSON
+  }
+  return response.statusText || `Request failed (${response.status})`
+}
+
+// fetch + the login token + error handling.
+async function request(path: string, options: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(options.headers)
+  const token = tokenStore.get()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(`/api${path}`, { ...options, headers })
+  if (response.status === 401) tokenStore.clear() // expired or invalid token
+  if (!response.ok) throw new ApiError(response.status, await readError(response))
+  return response
+}
+
+async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await request(path, options)
+  return (await response.json()) as T
+}
+
+export const api = MOCK ? mockApi() : realApi()
+
+function realApi() {
+  return {
+    // OAuth2 login expects a form with "username" and "password", not JSON.
+    login: (email: string, password: string) =>
+      requestJson<{ access_token: string }>('/auth/login', {
+        method: 'POST',
+        body: new URLSearchParams({ username: email, password }),
+      }),
+
+    me: () => requestJson<User>('/auth/me'),
+
+    listDocuments: () => requestJson<DocumentItem[]>('/documents'),
+
+    listDepartments: () => requestJson<Department[]>('/departments'),
+
+    // FormData = multipart upload. Don't set Content-Type: the browser adds it with the boundary.
+    uploadDocument: (form: FormData) =>
+      requestJson<DocumentItem>('/documents', { method: 'POST', body: form }),
+
+    deleteDocument: async (id: string) => {
+      await request(`/documents/${id}`, { method: 'DELETE' })
+    },
+
+    // A plain <a href> can't send the Authorization header, so fetch the file as a blob
+    // and click a temporary link to save it.
+    downloadDocument: async (document: DocumentItem) => {
+      const response = await request(`/documents/${document.id}/download`)
+      const url = URL.createObjectURL(await response.blob())
+      const link = window.document.createElement('a')
+      link.href = url
+      link.download = document.filename
+      link.click()
+      URL.revokeObjectURL(url)
+    },
+  }
+}
+
+// Canned data for UI testing without a backend. Logs in as an org_admin regardless of
+// what's typed, so every page (including admin-only ones) is reachable.
+function mockApi() {
+  const mockUser: User = {
+    id: 'mock-user-1',
+    organization_id: 'mock-org-1',
+    department_id: null,
+    email: 'admin@example.com',
+    full_name: 'Mock Admin',
+    role: 'org_admin',
+    is_active: true,
+    created_at: new Date().toISOString(),
+  }
+
+  const mockDepartments: Department[] = [
+    { id: 'dept-1', name: 'Engineering', created_at: new Date().toISOString() },
+    { id: 'dept-2', name: 'Sales', created_at: new Date().toISOString() },
+  ]
+
+  const mockDocuments: DocumentItem[] = [
+    {
+      id: 'doc-1',
+      title: 'Employee Handbook',
+      filename: 'handbook.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 245_760,
+      version: 2,
+      visibility: 'all_staff',
+      status: 'ready',
+      department_id: null,
+      owner_id: mockUser.id,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    {
+      id: 'doc-2',
+      title: 'Engineering Runbook',
+      filename: 'runbook.md',
+      content_type: 'text/markdown',
+      size_bytes: 12_340,
+      version: 1,
+      visibility: 'department',
+      status: 'ready',
+      department_id: 'dept-1',
+      owner_id: mockUser.id,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ]
+
+  return {
+    login: async (_email: string, _password: string) => ({ access_token: 'mock-token' }),
+
+    me: async () => mockUser,
+
+    listDocuments: async () => mockDocuments,
+
+    listDepartments: async () => mockDepartments,
+
+    uploadDocument: async (form: FormData): Promise<DocumentItem> => {
+      const file = form.get('file') as File
+      const doc: DocumentItem = {
+        id: `doc-${mockDocuments.length + 1}`,
+        title: (form.get('title') as string) || file.name,
+        filename: file.name,
+        content_type: file.type || 'application/octet-stream',
+        size_bytes: file.size,
+        version: 1,
+        visibility: (form.get('visibility') as DocumentItem['visibility']) ?? 'all_staff',
+        status: 'ready',
+        department_id: (form.get('department_id') as string) || null,
+        owner_id: mockUser.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+      mockDocuments.push(doc)
+      return doc
+    },
+
+    deleteDocument: async (id: string) => {
+      const index = mockDocuments.findIndex((d) => d.id === id)
+      if (index !== -1) mockDocuments.splice(index, 1)
+    },
+
+    downloadDocument: async (document: DocumentItem) => {
+      window.alert(`Mock mode: would download "${document.filename}" here.`)
+    },
+  }
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong'
+}
