@@ -78,6 +78,10 @@ function realApi() {
       await request(`/documents/${id}`, { method: 'DELETE' })
     },
 
+    // Ask the backend to run the AI summary again (e.g. after a failure).
+    reprocessDocument: (id: string) =>
+      requestJson<DocumentItem>(`/documents/${id}/process`, { method: 'POST' }),
+
     // A plain <a href> can't send the Authorization header, so fetch the file as a blob
     // and click a temporary link to save it.
     downloadDocument: async (document: DocumentItem) => {
@@ -121,6 +125,10 @@ function mockApi() {
       version: 2,
       visibility: 'all_staff',
       status: 'ready',
+      summary:
+        'Company-wide rules for leave, working hours, expenses and conduct. Written for all employees.',
+      tags: ['policies', 'leave', 'expenses'],
+      processing_error: null,
       department_id: null,
       owner_id: mockUser.id,
       created_at: new Date().toISOString(),
@@ -134,7 +142,10 @@ function mockApi() {
       size_bytes: 12_340,
       version: 1,
       visibility: 'department',
-      status: 'ready',
+      status: 'failed',
+      summary: null,
+      tags: null,
+      processing_error: 'The AI service is busy. Try again in a few minutes',
       department_id: 'dept-1',
       owner_id: mockUser.id,
       created_at: new Date().toISOString(),
@@ -162,6 +173,9 @@ function mockApi() {
         version: 1,
         visibility: (form.get('visibility') as DocumentItem['visibility']) ?? 'all_staff',
         status: 'ready',
+        summary: `Mock summary of ${file.name}.`,
+        tags: ['mock'],
+        processing_error: null,
         department_id: (form.get('department_id') as string) || null,
         owner_id: mockUser.id,
         created_at: new Date().toISOString(),
@@ -174,6 +188,17 @@ function mockApi() {
     deleteDocument: async (id: string) => {
       const index = mockDocuments.findIndex((d) => d.id === id)
       if (index !== -1) mockDocuments.splice(index, 1)
+    },
+
+    reprocessDocument: async (id: string): Promise<DocumentItem> => {
+      const doc = mockDocuments.find((d) => d.id === id)!
+      Object.assign(doc, {
+        status: 'ready',
+        summary: `Mock summary of ${doc.filename}.`,
+        tags: ['mock'],
+        processing_error: null,
+      })
+      return doc
     },
 
     downloadDocument: async (document: DocumentItem) => {

@@ -17,6 +17,23 @@ class Settings(BaseSettings):
     storage_dir: str = "storage"
     max_upload_mb: int = 20
 
+    # AI (Phase 2). With ai_enabled=False, uploads still work but get no summary.
+    ai_enabled: bool = True
+    # Which company's model to use, and which model. Empty AI_MODEL = that provider's default
+    # (see DEFAULT_MODELS in app/ai/client.py).
+    ai_provider: Literal["anthropic", "groq", "gemini"] = "anthropic"
+    ai_model: str | None = None
+    # Keys. Leave empty to let each SDK find its own: ANTHROPIC_API_KEY (or `ant auth login`),
+    # GROQ_API_KEY, GEMINI_API_KEY.
+    anthropic_api_key: str | None = None
+    groq_api_key: str | None = None
+    gemini_api_key: str | None = None
+    # Anthropic only: low | medium | high | xhigh | max. Summaries don't need deep thinking.
+    ai_effort: str = "low"
+    ai_timeout_seconds: float = 120
+    # Longer documents are marked failed instead of being cut short (~100k tokens).
+    ai_max_document_chars: int = 400_000
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

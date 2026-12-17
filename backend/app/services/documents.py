@@ -1,3 +1,12 @@
+"""Document upload, listing, download, new versions and delete, with permission rules.
+
+Who can do what:
+- See a document: org admins see all; everyone else sees "all_staff" documents
+  plus "department" documents of their own department.
+- Upload / replace / delete: org admins anywhere; department admins only in their department.
+  Employees can't.
+"""
+
 import re
 import uuid
 from pathlib import Path
@@ -6,12 +15,13 @@ from typing import BinaryIO
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import settings
 from app.core.errors import AppError, NotFoundError, PermissionDeniedError, UnsupportedFileTypeError
 from app.models import Department, Document, User
 from app.models.enums import DocumentStatus, DocumentVisibility, UserRole
 from app.services.storage import Storage
 
+# The type is decided by the extension, not by what the browser claims.
 ALLOWED_TYPES = {
     ".pdf": "application/pdf",
     ".txt": "text/plain",
@@ -21,6 +31,7 @@ ALLOWED_TYPES = {
 
 
 def safe_filename(name: str | None) -> str:
+    """'../My Policy (v2).PDF' -> 'My_Policy_v2.pdf'. Keeps names safe for disk and headers."""
     base = Path(name or "file").name
     stem, ext = Path(base).stem, Path(base).suffix.lower()
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "file"
@@ -40,7 +51,10 @@ def storage_key(organization_id: uuid.UUID, document_id: uuid.UUID, version: int
 
 
 def max_upload_bytes() -> int:
-    return get_settings().max_upload_mb * 1024 * 1024
+    return settings.max_upload_mb * 1024 * 1024
+
+
+# ---------- permission rules ----------
 
 
 def can_view(user: User, document: Document) -> bool:
@@ -65,6 +79,7 @@ def can_manage(user: User, document: Document) -> bool:
 
 def get_visible_document(db: Session, user: User, document_id: uuid.UUID) -> Document:
     document = db.get(Document, document_id)
+    # "Not found" also for documents the user may not see: don't reveal they exist.
     if document is None or not can_view(user, document):
         raise NotFoundError("Document not found")
     return document
@@ -83,14 +98,16 @@ def _resolve_department(
     visibility: DocumentVisibility,
     department_id: uuid.UUID | None,
 ) -> uuid.UUID | None:
+    """Check the upload's department against the uploader's role. Returns the department to use."""
     if user.role == UserRole.EMPLOYEE:
         raise PermissionDeniedError("Only admins can upload documents")
 
     if user.role == UserRole.DEPARTMENT_ADMIN:
         if department_id is None:
-            department_id = user.department_id
+            department_id = user.department_id  # default: the admin's own department
         if department_id is None or department_id != user.department_id:
             raise PermissionDeniedError("Department admins can only upload to their department")
+
     if department_id is not None:
         department = db.get(Department, department_id)
         if department is None or department.organization_id != user.organization_id:
@@ -101,6 +118,9 @@ def _resolve_department(
     return department_id
 
 
+# ---------- actions ----------
+
+
 def upload_document(
     db: Session,
     storage: Storage,
@@ -108,7 +128,7 @@ def upload_document(
     *,
     file: BinaryIO,
     filename: str | None,
-    title: str,
+    title: str | None,
     visibility: DocumentVisibility,
     department_id: uuid.UUID | None,
 ) -> Document:
@@ -118,7 +138,7 @@ def upload_document(
 
     document_id = uuid.uuid4()
     key = storage_key(user.organization_id, document_id, 1, name)
-    size = storage.save(key, file, max_upload_bytes())
+    size = storage.save(key, file, max_upload_bytes())  # file first, then the database row
 
     document = Document(
         id=document_id,
@@ -138,7 +158,7 @@ def upload_document(
     try:
         db.commit()
     except Exception:
-        storage.delete(key)
+        storage.delete(key)  # the row failed: don't leave an orphan file behind
         raise
     db.refresh(document)
     return document
@@ -168,34 +188,35 @@ def replace_file(
     file: BinaryIO,
     filename: str | None,
 ) -> Document:
-    docuement = get_manageable_document(db, user, document_id)
+    """Upload a new version: the version number goes up and the old file is removed."""
+    document = get_manageable_document(db, user, document_id)
     name = safe_filename(filename)
     content_type = content_type_for(name)
 
-    new_version = docuement.version + 1
-    new_key = storage_key(docuement.organization_id, docuement.id, new_version, name)
+    new_version = document.version + 1
+    new_key = storage_key(document.organization_id, document.id, new_version, name)
     size = storage.save(new_key, file, max_upload_bytes())
-    old_key = docuement.storage_path
+    old_key = document.storage_path
 
-    docuement.filename = name
-    docuement.content_type = content_type
-    docuement.size_bytes = size
-    docuement.storage_path = new_key
-    docuement.version = new_version
-    docuement.status = DocumentStatus.UPLOADED
+    document.filename = name
+    document.content_type = content_type
+    document.size_bytes = size
+    document.storage_path = new_key
+    document.version = new_version
+    document.status = DocumentStatus.UPLOADED  # the AI pipeline must process it again
     try:
         db.commit()
     except Exception:
         storage.delete(new_key)
         raise
     storage.delete(old_key)
-    db.refresh(docuement)
-    return docuement
+    db.refresh(document)
+    return document
 
 
-def delete_docuement(db: Session, storage: Storage, user: User, document_id: uuid.UUID) -> None:
+def delete_document(db: Session, storage: Storage, user: User, document_id: uuid.UUID) -> None:
     document = get_manageable_document(db, user, document_id)
     key = document.storage_path
     db.delete(document)
     db.commit()
-    storage.delete(key)
+    storage.delete(key)  # after the commit: a leftover file is better than a row with no file

@@ -16,6 +16,11 @@ dependencies = [
     "pyjwt",            # create and check JSON Web Token handling
     "python-multipart", # lets the login endpoint read form data
     "email-validator",  # checks that email addresses are valid
+    "anthropic",
+    "groq",
+    "google-genai",
+    "pypdf",
+    "python-docx",
 ]
 
 [build-system]

@@ -254,6 +254,48 @@ td.actions button {
   color: var(--badge-dept-text);
 }
 
+/* ---------- AI summary (step 7) ---------- */
+
+td.doc-cell {
+  white-space: normal;
+  min-width: 280px;
+  max-width: 480px;
+}
+
+.doc-summary {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.doc-error {
+  margin: 0.4rem 0 0;
+  color: var(--danger);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.tag {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.badge.pending {
+  display: inline-block;
+  margin-top: 0.4rem;
+  background: #f1f5f9;
+  color: var(--muted);
+}
+
 .empty {
   background: var(--surface);
   border: 1px dashed var(--border);

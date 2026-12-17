@@ -11,6 +11,41 @@ function canManage(user: User | null, doc: DocumentItem): boolean {
   return user?.role === 'department_admin' && doc.department_id === user.department_id
 }
 
+// Is the AI summary still on its way? Time limits stop endless polling if AI is turned off
+// (status stays "uploaded") or the server restarted mid-job (stuck on "processing").
+function isPending(doc: DocumentItem): boolean {
+  const ageMs = Date.now() - Date.parse(doc.updated_at)
+  if (doc.status === 'processing') return ageMs < 10 * 60_000
+  return doc.status === 'uploaded' && ageMs < 60_000
+}
+
+const POLL_INTERVAL_MS = 3000
+
+// Summary, tags, or why there is none.
+function DocumentInsights({ doc }: { doc: DocumentItem }) {
+  if (doc.status === 'failed') {
+    return <p className="doc-error small">Summary failed: {doc.processing_error}</p>
+  }
+  if (isPending(doc)) {
+    return <span className="badge pending">Summarizing…</span>
+  }
+  if (!doc.summary) return null
+  return (
+    <>
+      <p className="doc-summary">{doc.summary}</p>
+      {doc.tags && doc.tags.length > 0 && (
+        <div className="tags">
+          {doc.tags.map((tag) => (
+            <span key={tag} className="tag">
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
 export function DocumentsPage() {
   const { user } = useAuth()
   const [documents, setDocuments] = useState<DocumentItem[] | null>(null)
@@ -34,6 +69,19 @@ export function DocumentsPage() {
     }
   }, [])
 
+  // While any summary is being generated, refresh the list every few seconds.
+  const hasPending = documents?.some(isPending) ?? false
+  useEffect(() => {
+    if (!hasPending) return
+    const timer = window.setInterval(() => {
+      api
+        .listDocuments()
+        .then(setDocuments)
+        .catch(() => {}) // keep showing the current list if one refresh fails
+    }, POLL_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [hasPending])
+
   function departmentName(id: string | null): string {
     return departments.find((d) => d.id === id)?.name ?? 'Unknown'
   }
@@ -41,6 +89,22 @@ export function DocumentsPage() {
   async function handleDownload(doc: DocumentItem) {
     try {
       await api.downloadDocument(doc)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  async function handleRetry(doc: DocumentItem) {
+    try {
+      await api.reprocessDocument(doc.id)
+      // Show it as in progress right away; polling picks up the result.
+      const retrying: DocumentItem = {
+        ...doc,
+        status: 'processing',
+        processing_error: null,
+        updated_at: new Date().toISOString(),
+      }
+      setDocuments((current) => current?.map((d) => (d.id === doc.id ? retrying : d)) ?? null)
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -80,18 +144,17 @@ export function DocumentsPage() {
               <tr>
                 <th>Title</th>
                 <th>Visible to</th>
-                <th>Version</th>
-                <th>Size</th>
-                <th>Updated</th>
+                <th>Details</th>
                 <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>
+                  <td className="doc-cell">
                     <strong>{doc.title}</strong>
                     <div className="muted small">{doc.filename}</div>
+                    <DocumentInsights doc={doc} />
                   </td>
                   <td>
                     {doc.visibility === 'all_staff' ? (
@@ -100,13 +163,19 @@ export function DocumentsPage() {
                       <span className="badge dept">{departmentName(doc.department_id)} only</span>
                     )}
                   </td>
-                  <td>v{doc.version}</td>
-                  <td>{formatBytes(doc.size_bytes)}</td>
-                  <td>{formatDate(doc.updated_at)}</td>
+                  <td className="small">
+                    v{doc.version} · {formatBytes(doc.size_bytes)}
+                    <div className="muted">{formatDate(doc.updated_at)}</div>
+                  </td>
                   <td className="actions">
                     <button type="button" className="secondary" onClick={() => handleDownload(doc)}>
                       Download
                     </button>
+                    {canManage(user, doc) && doc.status === 'failed' && (
+                      <button type="button" className="secondary" onClick={() => handleRetry(doc)}>
+                        Retry
+                      </button>
+                    )}
                     {canManage(user, doc) && (
                       <button type="button" className="danger" onClick={() => handleDelete(doc)}>
                         Delete

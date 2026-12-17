@@ -1,4 +1,5 @@
 """Shared test setup. pytest loads this file automatically.
+
 Each test gets a fresh, empty in-memory SQLite database, so tests are fast, need no Docker,
 and can't affect each other. The app's get_db is swapped for one that uses this database.
 """
@@ -13,10 +14,46 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
+from app.ai.client import AIError, AIResult, get_ai_client
+from app.ai.prompts import PromptTemplate
 from app.db.base import Base
-from app.db.session import get_db
+from app.db.session import get_db, get_session_factory
 from app.main import app
 from app.services.storage import LocalStorage, get_storage
+
+
+class FakeAI:
+    """Stands in for Claude in tests: no network, no cost, predictable answers.
+
+    Set `error` to make the next calls fail, or `output` to change the answer.
+    `calls` records what was sent, so tests can check the prompt.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, str]] = []
+        self.error: AIError | None = None
+        self.output: dict | None = None
+
+    def generate_structured(
+        self, prompt: PromptTemplate, output_type: type, **values: str
+    ) -> AIResult:
+        self.calls.append({"prompt": prompt.name, **values})
+        if self.error:
+            raise self.error
+        output = self.output or {
+            "summary": f"Summary of {values['title']}.",
+            "tags": ["Leave", "leave", " HR "],
+        }
+        return AIResult(
+            output=output_type(**output),
+            provider="anthropic",
+            model="claude-opus-5-5",
+            input_tokens=1000,
+            output_tokens=100,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            request_id="req_test",
+        )
 
 
 @pytest.fixture
@@ -26,27 +63,39 @@ def storage_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def client(storage_dir: Path) -> Generator[TestClient, None, None]:
+def session_factory() -> Generator[sessionmaker[Session], None, None]:
     # StaticPool + check_same_thread=False: one shared in-memory database for the whole test.
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(engine)
-    testing_session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    engine.dispose()
 
+
+@pytest.fixture
+def fake_ai() -> FakeAI:
+    return FakeAI()
+
+
+@pytest.fixture
+def client(
+    storage_dir: Path, session_factory: sessionmaker[Session], fake_ai: FakeAI
+) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
-        db = testing_session()
+        db = session_factory()
         try:
             yield db
         finally:
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
     app.dependency_overrides[get_storage] = lambda: LocalStorage(storage_dir)
+    app.dependency_overrides[get_ai_client] = lambda: fake_ai
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
-    engine.dispose()
 
 
 def signup(

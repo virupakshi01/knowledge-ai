@@ -30,6 +30,9 @@ export interface DocumentItem {
   version: number
   visibility: Visibility
   status: 'uploaded' | 'processing' | 'ready' | 'failed'
+  summary: string | null
+  tags: string[] | null
+  processing_error: string | null
   department_id: string | null
   owner_id: string
   created_at: string
