@@ -4,7 +4,7 @@ Each test gets a fresh, empty in-memory SQLite database, so tests are fast, need
 and can't affect each other. The app's get_db is swapped for one that uses this database.
 """
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
-from app.ai.client import AIError, AIResult, get_ai_client
+from app.ai.client import (
+    AIError,
+    AIResult,
+    ChatDone,
+    ChatMessage,
+    get_ai_client,
+    get_chat_ai_client,
+)
 from app.ai.prompts import PromptTemplate
 from app.db.base import Base
 from app.db.session import get_db, get_session_factory
@@ -33,6 +40,10 @@ class FakeAI:
         self.calls: list[dict[str, str]] = []
         self.error: AIError | None = None
         self.output: dict | None = None
+        # chat
+        self.chat_calls: list[dict] = []
+        self.chat_reply = "Employees get 25 days of leave."
+        self.chat_error: AIError | None = None
 
     def generate_structured(
         self, prompt: PromptTemplate, output_type: type, **values: str
@@ -53,6 +64,24 @@ class FakeAI:
             cache_read_tokens=0,
             cache_write_tokens=0,
             request_id="req_test",
+        )
+
+    def stream_chat(self, system: str, messages: list[ChatMessage]) -> Iterator[str | ChatDone]:
+        """Streams `chat_reply` word by word. `chat_error` fails after the first word."""
+        self.chat_calls.append({"system": system, "messages": messages})
+        words = self.chat_reply.split(" ")
+        for index, word in enumerate(words):
+            yield word if index == len(words) - 1 else word + " "
+            if self.chat_error:
+                raise self.chat_error
+        yield ChatDone(
+            provider="anthropic",
+            model="claude-opus-5-5",
+            input_tokens=2000,
+            output_tokens=50,
+            cache_read_tokens=1500,
+            cache_write_tokens=0,
+            request_id="req_chat",
         )
 
 
@@ -93,6 +122,7 @@ def client(
     app.dependency_overrides[get_session_factory] = lambda: session_factory
     app.dependency_overrides[get_storage] = lambda: LocalStorage(storage_dir)
     app.dependency_overrides[get_ai_client] = lambda: fake_ai
+    app.dependency_overrides[get_chat_ai_client] = lambda: fake_ai
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

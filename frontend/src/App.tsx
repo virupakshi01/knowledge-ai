@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router'
 import { RequireAdmin, RequireAuth } from './auth/guards'
 import { Layout } from './components/Layout'
+import { ChatPage } from './pages/ChatPage'
+import { ChatsPage } from './pages/ChatsPage'
 import { DocumentsPage } from './pages/DocumentsPage'
 import { LoginPage } from './pages/LoginPage'
 import { UploadPage } from './pages/UploadPage'
@@ -14,6 +16,8 @@ export default function App() {
       <Route element={<RequireAuth />}>
         <Route element={<Layout />}>
           <Route path="/" element={<DocumentsPage />} />
+          <Route path="/chats" element={<ChatsPage />} />
+          <Route path="/chats/:conversationId" element={<ChatPage />} />
           <Route element={<RequireAdmin />}>
             <Route path="/upload" element={<UploadPage />} />
           </Route>

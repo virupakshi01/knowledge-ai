@@ -1,5 +1,12 @@
 // Every call to the backend goes through this file.
-import type { Department, DocumentItem, User } from './types'
+import type {
+  ChatStreamEvent,
+  Conversation,
+  ConversationDetail,
+  Department,
+  DocumentItem,
+  User,
+} from './types'
 
 // Dev-only: set VITE_MOCK_API=true in frontend/.env.local to click through the UI
 // with canned data when the FastAPI backend isn't running. Never set in production.
@@ -53,6 +60,35 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
   return (await response.json()) as T
 }
 
+function jsonBody(data: unknown): RequestInit {
+  return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+}
+
+// Read a Server-Sent Events response as it arrives. The browser's EventSource can't send
+// an Authorization header or a POST body, so we read the stream from fetch ourselves.
+// Events are separated by a blank line; each has "event: <name>" and "data: <json>" lines.
+async function readEventStream(response: Response, onEvent: (event: ChatStreamEvent) => void) {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) return
+    buffer += value
+    let end: number
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      let name = 'message'
+      let data = ''
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event: ')) name = line.slice(7)
+        else if (line.startsWith('data: ')) data += line.slice(6)
+      }
+      if (data) onEvent({ type: name, ...JSON.parse(data) } as ChatStreamEvent)
+    }
+  }
+}
+
 export const api = MOCK ? mockApi() : realApi()
 
 function realApi() {
@@ -81,6 +117,35 @@ function realApi() {
     // Ask the backend to run the AI summary again (e.g. after a failure).
     reprocessDocument: (id: string) =>
       requestJson<DocumentItem>(`/documents/${id}/process`, { method: 'POST' }),
+
+    createConversation: (documentId: string) =>
+      requestJson<Conversation>('/conversations', {
+        method: 'POST',
+        ...jsonBody({ document_id: documentId }),
+      }),
+
+    listConversations: () => requestJson<Conversation[]>('/conversations'),
+
+    getConversation: (id: string) => requestJson<ConversationDetail>(`/conversations/${id}`),
+
+    deleteConversation: async (id: string) => {
+      await request(`/conversations/${id}`, { method: 'DELETE' })
+    },
+
+    // Ask a question; onEvent is called for each streamed event. Abort with `signal` to stop.
+    sendMessage: async (
+      conversationId: string,
+      content: string,
+      onEvent: (event: ChatStreamEvent) => void,
+      signal?: AbortSignal,
+    ) => {
+      const response = await request(`/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        ...jsonBody({ content }),
+        signal,
+      })
+      await readEventStream(response, onEvent)
+    },
 
     // A plain <a href> can't send the Authorization header, so fetch the file as a blob
     // and click a temporary link to save it.
@@ -153,6 +218,8 @@ function mockApi() {
     },
   ]
 
+  const mockConversations: ConversationDetail[] = []
+
   return {
     login: async (_email: string, _password: string) => ({ access_token: 'mock-token' }),
 
@@ -203,6 +270,54 @@ function mockApi() {
 
     downloadDocument: async (document: DocumentItem) => {
       window.alert(`Mock mode: would download "${document.filename}" here.`)
+    },
+
+    createConversation: async (documentId: string): Promise<Conversation> => {
+      const doc = mockDocuments.find((d) => d.id === documentId)!
+      const now = new Date().toISOString()
+      const conversation: ConversationDetail = {
+        id: `chat-${mockConversations.length + 1}`,
+        title: doc.title,
+        document_id: doc.id,
+        document_title: doc.title,
+        created_at: now,
+        updated_at: now,
+        messages: [],
+      }
+      mockConversations.unshift(conversation)
+      return conversation
+    },
+
+    listConversations: async (): Promise<Conversation[]> => mockConversations,
+
+    getConversation: async (id: string): Promise<ConversationDetail> =>
+      mockConversations.find((c) => c.id === id)!,
+
+    deleteConversation: async (id: string) => {
+      const index = mockConversations.findIndex((c) => c.id === id)
+      if (index !== -1) mockConversations.splice(index, 1)
+    },
+
+    // Streams a canned answer word by word, like the real server.
+    sendMessage: async (
+      conversationId: string,
+      content: string,
+      onEvent: (event: ChatStreamEvent) => void,
+      signal?: AbortSignal,
+    ) => {
+      const conversation = mockConversations.find((c) => c.id === conversationId)!
+      const now = () => new Date().toISOString()
+      conversation.messages.push({ id: `m-${Date.now()}`, role: 'user', content, created_at: now() })
+      onEvent({ type: 'start', message_id: 'mock' })
+      const answer = `Mock answer about "${conversation.document_title}": the document says employees get 25 days of leave, and up to 5 unused days carry over.`
+      for (const word of answer.split(' ')) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        onEvent({ type: 'delta', text: word + ' ' })
+      }
+      const id = `m-${Date.now()}`
+      conversation.messages.push({ id, role: 'assistant', content: answer, created_at: now() })
+      onEvent({ type: 'done', message_id: id, truncated: false })
     },
   }
 }

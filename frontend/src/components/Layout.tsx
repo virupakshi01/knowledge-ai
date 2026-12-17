@@ -13,6 +13,7 @@ export function Layout() {
           <NavLink to="/" end>
             Documents
           </NavLink>
+          <NavLink to="/chats">Chats</NavLink>
           {isAdmin(user) && <NavLink to="/upload">Upload</NavLink>}
         </nav>
         <div className="user">

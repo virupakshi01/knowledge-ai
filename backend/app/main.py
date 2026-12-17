@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.deps import DbSession
-from app.api.routes import auth, departments, documents, users
+from app.api.routes import auth, conversations, departments, documents, users
 from app.core.config import get_settings
 from app.core.errors import AppError
 
@@ -13,6 +13,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(departments.router)
 app.include_router(documents.router)
+app.include_router(conversations.router)
 
 
 @app.exception_handler(AppError)

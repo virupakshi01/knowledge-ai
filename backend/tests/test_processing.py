@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.client import AIError, get_ai_client
-from app.core.config import get_settings
+from app.core.config import settings
 from app.main import app
 from app.models import AIUsage
 from tests.conftest import FakeAI, auth, signup
@@ -85,7 +85,7 @@ def test_ai_failure_marks_document_failed_and_retry_works(
 def test_too_long_document_fails_without_calling_ai(
     client: TestClient, fake_ai: FakeAI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(get_settings(), "ai_max_document_chars", 10)
+    monkeypatch.setattr(settings, "ai_max_document_chars", 10)
     token = signup(client)
 
     document = upload(client, token, content=b"This text is longer than ten characters.")

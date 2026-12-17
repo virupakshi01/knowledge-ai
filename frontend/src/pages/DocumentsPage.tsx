@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { api, errorMessage } from '../api'
 import { isAdmin, useAuth } from '../auth/auth-context'
 import { formatBytes, formatDate } from '../format'
@@ -48,6 +48,7 @@ function DocumentInsights({ doc }: { doc: DocumentItem }) {
 
 export function DocumentsPage() {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const [documents, setDocuments] = useState<DocumentItem[] | null>(null)
   const [departments, setDepartments] = useState<Department[]>([])
   const [error, setError] = useState('')
@@ -89,6 +90,15 @@ export function DocumentsPage() {
   async function handleDownload(doc: DocumentItem) {
     try {
       await api.downloadDocument(doc)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  async function handleChat(doc: DocumentItem) {
+    try {
+      const conversation = await api.createConversation(doc.id)
+      navigate(`/chats/${conversation.id}`)
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -168,6 +178,11 @@ export function DocumentsPage() {
                     <div className="muted">{formatDate(doc.updated_at)}</div>
                   </td>
                   <td className="actions">
+                    {doc.status === 'ready' && (
+                      <button type="button" onClick={() => handleChat(doc)}>
+                        Chat
+                      </button>
+                    )}
                     <button type="button" className="secondary" onClick={() => handleDownload(doc)}>
                       Download
                     </button>

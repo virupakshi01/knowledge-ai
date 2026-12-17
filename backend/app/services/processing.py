@@ -9,15 +9,15 @@ import uuid
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.ai.client import AIClient, AIError, AIResult
+from app.ai.client import AIClient, AIError
 from app.ai.extract import ExtractionError, extract_text
-from app.ai.pricing import estimate_cost
 from app.ai.prompts import DOCUMENT_INSIGHTS_V1
 from app.ai.schemas import DocumentInsights
-from app.core.config import get_settings
-from app.models import AIUsage, Document
+from app.core.config import settings
+from app.models import Document
 from app.models.enums import DocumentStatus
 from app.services.storage import Storage
+from app.services.usage import record_usage
 
 logger = logging.getLogger(__name__)
 
@@ -53,34 +53,6 @@ def _mark_failed(db: Session, document_id: uuid.UUID, version: int, message: str
     db.commit()
 
 
-def _record_usage(
-    db: Session, organization_id: uuid.UUID, document_id: uuid.UUID | None, result: AIResult
-) -> None:
-    db.add(
-        AIUsage(
-            organization_id=organization_id,
-            document_id=document_id,
-            feature="document_insights",
-            prompt_name=DOCUMENT_INSIGHTS_V1.name,
-            prompt_version=DOCUMENT_INSIGHTS_V1.version,
-            provider=result.provider,
-            model=result.model,
-            input_tokens=result.input_tokens,
-            output_tokens=result.output_tokens,
-            cache_read_tokens=result.cache_read_tokens,
-            cache_write_tokens=result.cache_write_tokens,
-            cost_usd=estimate_cost(
-                result.model,
-                result.input_tokens,
-                result.output_tokens,
-                result.cache_read_tokens,
-                result.cache_write_tokens,
-            ),
-            request_id=result.request_id,
-        )
-    )
-
-
 def process_document(
     document_id: uuid.UUID,
     *,
@@ -100,11 +72,11 @@ def process_document(
         try:
             with storage.open(document.storage_path) as file:
                 text = extract_text(file.read(), document.content_type)
-            if len(text) > get_settings().ai_max_document_chars:
+            if len(text) > settings.ai_max_document_chars:
                 # Never cut a document short silently: a summary of half a policy misleads.
                 raise ProcessingError(
                     f"Document is too long to summarize ({len(text):,} characters, "
-                    f"limit {get_settings().ai_max_document_chars:,})"
+                    f"limit {settings.ai_max_document_chars:,})"
                 )
             result = ai.generate_structured(
                 DOCUMENT_INSIGHTS_V1, DocumentInsights, title=document.title, text=text
@@ -120,9 +92,17 @@ def process_document(
 
         document = _reload(db, document_id)
         # Log the cost even if the result is no longer needed: the call was still paid for.
-        _record_usage(db, organization_id, document.id if document else None, result)
+        record_usage(
+            db,
+            organization_id=organization_id,
+            document_id=document.id if document else None,
+            feature="document_insights",
+            prompt=DOCUMENT_INSIGHTS_V1,
+            usage=result,
+        )
         if document is not None and document.version == version:
             document.summary = result.output.summary.strip()
             document.tags = clean_tags(result.output.tags)
+            document.extracted_text = text  # chat reads this instead of re-parsing the file
             document.status = DocumentStatus.READY
         db.commit()

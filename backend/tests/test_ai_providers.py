@@ -19,7 +19,7 @@ from app.ai.providers.anthropic import AnthropicClient
 from app.ai.providers.gemini import GeminiClient
 from app.ai.providers.groq import GroqClient
 from app.ai.schemas import DocumentInsights
-from app.core.config import get_settings
+from app.core.config import settings
 
 GOOD_JSON = '{"summary": "Leave rules.", "tags": ["leave", "hr"]}'
 
@@ -198,7 +198,7 @@ def test_gemini_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("anthropic_api_key", "groq_api_key", "gemini_api_key"):
-        monkeypatch.setattr(get_settings(), name, "test-key")
+        monkeypatch.setattr(settings, name, "test-key")
     _cached_client.cache_clear()
     yield
     _cached_client.cache_clear()
@@ -220,8 +220,8 @@ def test_build_client_picks_provider_and_default_model(
 def test_settings_choose_provider_and_model(
     monkeypatch: pytest.MonkeyPatch, api_keys: None
 ) -> None:
-    monkeypatch.setattr(get_settings(), "ai_provider", "groq")
-    monkeypatch.setattr(get_settings(), "ai_model", "openai/gpt-oss-120b")
+    monkeypatch.setattr(settings, "ai_provider", "groq")
+    monkeypatch.setattr(settings, "ai_model", "openai/gpt-oss-120b")
 
     ai = get_ai_client()
 
@@ -232,8 +232,8 @@ def test_settings_choose_provider_and_model(
 def test_missing_key_gives_unavailable_client_not_crash(
     monkeypatch: pytest.MonkeyPatch, api_keys: None
 ) -> None:
-    monkeypatch.setattr(get_settings(), "ai_provider", "groq")
-    monkeypatch.setattr(get_settings(), "groq_api_key", None)
+    monkeypatch.setattr(settings, "ai_provider", "groq")
+    monkeypatch.setattr(settings, "groq_api_key", None)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
     ai = get_ai_client()

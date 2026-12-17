@@ -20,20 +20,26 @@ class Base(DeclarativeBase):
 
 
 class IdMixin:
-    """Mixin class to add an ID field to SQLAlchemy models."""
+    """UUID primary key. Safer than 1, 2, 3... ids in URLs (can't be guessed)."""
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
 
 
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 class TimestampMixin:
-    """Mixin class to add timestamp fields to SQLAlchemy models."""
+    """created_at / updated_at columns.
+
+    created_at is set in Python (microsecond precision, one value per row), so rows saved
+    moments apart, like a chat question and its answer, always sort in the right order.
+    server_default still covers rows inserted outside the app (raw SQL).
+    """
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), default=utcnow, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
-        nullable=False,
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

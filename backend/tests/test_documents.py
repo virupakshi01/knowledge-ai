@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import get_settings
+from app.core.config import settings
 from tests.conftest import add_department, add_user, auth, signup
 
 
@@ -121,7 +121,7 @@ def test_rejects_unsupported_file_type(client: TestClient, org: dict[str, str]) 
 def test_rejects_file_too_large(
     client: TestClient, org: dict[str, str], storage_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(get_settings(), "max_upload_mb", 1)
+    monkeypatch.setattr(settings, "max_upload_mb", 1)
 
     response = upload(client, org["admin"], content=b"x" * (1024 * 1024 + 1))
 

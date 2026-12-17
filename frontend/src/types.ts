@@ -38,3 +38,30 @@ export interface DocumentItem {
   created_at: string
   updated_at: string
 }
+
+export interface Conversation {
+  id: string
+  title: string
+  document_id: string
+  document_title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ChatMessageItem {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ChatMessageItem[]
+}
+
+// What the server sends while an answer streams (Server-Sent Events).
+export type ChatStreamEvent =
+  | { type: 'start'; message_id: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; message_id: string; truncated: boolean }
+  | { type: 'error'; message: string }
