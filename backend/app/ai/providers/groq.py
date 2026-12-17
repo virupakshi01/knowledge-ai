@@ -7,15 +7,31 @@ reply ourselves.
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 import groq
 from pydantic import BaseModel, ValidationError
 
-from app.ai.client import AIError, AIResult
+from app.ai.client import AIError, AIResult, ChatDone, ChatMessage
 from app.ai.prompts import PromptTemplate
 
 logger = logging.getLogger(__name__)
+
+
+def _to_ai_error(exc: groq.APIError) -> AIError:
+    """Translate an SDK error into a message safe to show users. Most specific first."""
+    if isinstance(exc, groq.AuthenticationError):
+        return AIError("AI credentials are missing or invalid")
+    if isinstance(exc, groq.RateLimitError):
+        return AIError("The AI service is busy. Try again in a few minutes")
+    if isinstance(exc, groq.BadRequestError):
+        logger.error("AI request rejected: %s", exc.message)
+        return AIError("The AI service rejected the request")
+    if isinstance(exc, groq.APIStatusError):
+        return AIError(f"The AI service returned an error ({exc.status_code})")
+    return AIError("Could not reach the AI service")
+
 
 # Models Groq documents as supporting strict json_schema output (console.groq.com/docs/
 # structured-outputs, checked December 2026). Others fall back to JSON object mode.
@@ -70,17 +86,8 @@ class GroqClient:
                 ],
                 response_format=self._response_format(output_type),
             )
-        except groq.AuthenticationError as exc:
-            raise AIError("AI credentials are missing or invalid") from exc
-        except groq.RateLimitError as exc:
-            raise AIError("The AI service is busy. Try again in a few minutes") from exc
-        except groq.BadRequestError as exc:
-            logger.error("AI request rejected: %s", exc.message)
-            raise AIError("The AI service rejected the request") from exc
-        except groq.APIStatusError as exc:
-            raise AIError(f"The AI service returned an error ({exc.status_code})") from exc
-        except groq.APIConnectionError as exc:
-            raise AIError("Could not reach the AI service") from exc
+        except groq.APIError as exc:
+            raise _to_ai_error(exc) from exc
 
         choice = response.choices[0]
         if choice.finish_reason == "length" or not choice.message.content:
@@ -101,4 +108,45 @@ class GroqClient:
             cache_read_tokens=0,
             cache_write_tokens=0,
             request_id=response.id,
+        )
+
+    def stream_chat(self, system: str, messages: list[ChatMessage]) -> Iterator[str | ChatDone]:
+        usage = None
+        finish_reason = None
+        model = self.model
+        request_id = None
+        try:
+            stream = self._client.chat.completions.create(
+                model=self.model,
+                max_completion_tokens=8000,
+                messages=[
+                    {"role": "system", "content": system},
+                    *({"role": m.role, "content": m.content} for m in messages),
+                ],
+                stream=True,
+            )
+            for chunk in stream:
+                request_id, model = chunk.id, chunk.model or model
+                if chunk.x_groq and chunk.x_groq.error:
+                    logger.error("Groq stream error: %s", chunk.x_groq.error)
+                    raise AIError("The AI service returned an error")
+                # Token counts arrive on the last chunk.
+                usage = chunk.usage or (chunk.x_groq.usage if chunk.x_groq else None) or usage
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    if choice.delta.content:
+                        yield choice.delta.content
+                    finish_reason = choice.finish_reason or finish_reason
+        except groq.APIError as exc:
+            raise _to_ai_error(exc) from exc
+
+        yield ChatDone(
+            provider="groq",
+            model=model,
+            input_tokens=usage.prompt_tokens if usage else 0,
+            output_tokens=usage.completion_tokens if usage else 0,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            request_id=request_id,
+            truncated=finish_reason == "length",
         )
