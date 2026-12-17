@@ -15,7 +15,7 @@ from typing import BinaryIO
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.errors import AppError, NotFoundError, PermissionDeniedError, UnsupportedFileTypeError
 from app.models import Department, Document, User
 from app.models.enums import DocumentStatus, DocumentVisibility, UserRole
@@ -51,7 +51,7 @@ def storage_key(organization_id: uuid.UUID, document_id: uuid.UUID, version: int
 
 
 def max_upload_bytes() -> int:
-    return settings.max_upload_mb * 1024 * 1024
+    return get_settings().max_upload_mb * 1024 * 1024
 
 
 # ---------- permission rules ----------

@@ -14,7 +14,7 @@ from app.ai.extract import ExtractionError, extract_text
 from app.ai.pricing import estimate_cost
 from app.ai.prompts import DOCUMENT_INSIGHTS_V1
 from app.ai.schemas import DocumentInsights
-from app.core.config import settings
+from app.core.config import get_settings
 from app.models import AIUsage, Document
 from app.models.enums import DocumentStatus
 from app.services.storage import Storage
@@ -100,11 +100,11 @@ def process_document(
         try:
             with storage.open(document.storage_path) as file:
                 text = extract_text(file.read(), document.content_type)
-            if len(text) > settings.ai_max_document_chars:
+            if len(text) > get_settings().ai_max_document_chars:
                 # Never cut a document short silently: a summary of half a policy misleads.
                 raise ProcessingError(
                     f"Document is too long to summarize ({len(text):,} characters, "
-                    f"limit {settings.ai_max_document_chars:,})"
+                    f"limit {get_settings().ai_max_document_chars:,})"
                 )
             result = ai.generate_structured(
                 DOCUMENT_INSIGHTS_V1, DocumentInsights, title=document.title, text=text

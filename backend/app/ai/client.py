@@ -13,7 +13,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel
 
 from app.ai.prompts import PromptTemplate
-from app.core.config import settings
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -54,24 +54,24 @@ def build_client(provider: str, model: str | None = None) -> AIClient:
     if provider not in DEFAULT_MODELS:
         raise ValueError(f"Unknown AI provider: {provider}")
     model = model or DEFAULT_MODELS[provider]
-    timeout = settings.ai_timeout_seconds
+    timeout = get_settings().ai_timeout_seconds
     if provider == "anthropic":
         from app.ai.providers.anthropic import AnthropicClient
 
         return AnthropicClient(
             model=model,
-            effort=settings.ai_effort,
+            effort=get_settings().ai_effort,
             timeout=timeout,
-            api_key=settings.anthropic_api_key,
+            api_key=get_settings().anthropic_api_key,
         )
     if provider == "groq":
         from app.ai.providers.groq import GroqClient
 
-        return GroqClient(model=model, timeout=timeout, api_key=settings.groq_api_key)
+        return GroqClient(model=model, timeout=timeout, api_key=get_settings().groq_api_key)
     if provider == "gemini":
         from app.ai.providers.gemini import GeminiClient
 
-        return GeminiClient(model=model, timeout=timeout, api_key=settings.gemini_api_key)
+        return GeminiClient(model=model, timeout=timeout, api_key=get_settings().gemini_api_key)
     raise ValueError(f"No client for provider: {provider}")
 
 
@@ -104,6 +104,6 @@ def _cached_client(provider: str, model: str | None) -> AIClient:
 
 def get_ai_client() -> AIClient | None:
     """FastAPI dependency. None when AI is turned off. Tests override it with a fake."""
-    if not settings.ai_enabled:
+    if not get_settings().ai_enabled:
         return None
-    return _cached_client(settings.ai_provider, settings.ai_model)
+    return _cached_client(get_settings().ai_provider, get_settings().ai_model)
