@@ -5,5 +5,6 @@ from app.models.message import Message
 from app.models.organizations import Organization
 from app.models.user import User
 from app.models.ai_usage import AIUsage
+from app.models.document_chunk import DocumentChunk
 
-__all__ = ["Organization", "Department", "User", "Document", "Conversation", "Message", "AIUsage"]
+__all__ = ["Organization", "Department", "User", "Document", "Conversation", "Message", "AIUsage", "DocumentChunk"]

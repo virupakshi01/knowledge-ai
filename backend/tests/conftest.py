@@ -4,12 +4,15 @@ Each test gets a fresh, empty in-memory SQLite database, so tests are fast, need
 and can't affect each other. The app's get_db is swapped for one that uses this database.
 """
 
+import math
+import re
+import zlib
 from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -22,11 +25,47 @@ from app.ai.client import (
     get_ai_client,
     get_chat_ai_client,
 )
+from app.ai.embeddings import EmbeddingKind, EmbeddingResult, get_embedder
 from app.ai.prompts import PromptTemplate
+from app.core.config import settings
 from app.db.base import Base
 from app.db.session import get_db, get_session_factory
 from app.main import app
 from app.services.storage import LocalStorage, get_storage
+
+
+def word_vector(text: str, dimensions: int) -> list[float]:
+    """A toy embedding: each word adds 1 to a slot picked by hashing it. Texts that share
+    words point in similar directions, which is enough to test search without a real model."""
+    vector = [0.0] * dimensions
+    for word in re.findall(r"[a-z]+", text.lower()):
+        vector[zlib.crc32(word.encode()) % dimensions] += 1.0
+    length = math.sqrt(sum(x * x for x in vector)) or 1.0
+    return [x / length for x in vector]
+
+
+class FakeEmbedder:
+    """Stands in for Gemini embeddings in tests. Set `error` to make calls fail."""
+
+    model = "gemini-embedding-001"
+    dimensions = settings.embedding_dimensions
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.error: AIError | None = None
+
+    def embed(
+        self, texts: list[str], kind: EmbeddingKind, title: str | None = None
+    ) -> EmbeddingResult:
+        self.calls.append({"texts": texts, "kind": kind, "title": title})
+        if self.error:
+            raise self.error
+        return EmbeddingResult(
+            vectors=[word_vector(t, self.dimensions) for t in texts],
+            provider="gemini",
+            model=self.model,
+            input_tokens=sum(max(1, len(t) // 4) for t in texts),
+        )
 
 
 class FakeAI:
@@ -97,6 +136,13 @@ def session_factory() -> Generator[sessionmaker[Session], None, None]:
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
+
+    # SQLite ignores foreign keys unless asked. Turn them on so ON DELETE CASCADE works
+    # like in Postgres (e.g. deleting a document deletes its chunks).
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _record) -> None:  # noqa: ANN001
+        connection.execute("PRAGMA foreign_keys=ON")
+
     Base.metadata.create_all(engine)
     yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     engine.dispose()
@@ -108,8 +154,16 @@ def fake_ai() -> FakeAI:
 
 
 @pytest.fixture
+def fake_embedder() -> FakeEmbedder:
+    return FakeEmbedder()
+
+
+@pytest.fixture
 def client(
-    storage_dir: Path, session_factory: sessionmaker[Session], fake_ai: FakeAI
+    storage_dir: Path,
+    session_factory: sessionmaker[Session],
+    fake_ai: FakeAI,
+    fake_embedder: FakeEmbedder,
 ) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
         db = session_factory()
@@ -123,6 +177,7 @@ def client(
     app.dependency_overrides[get_storage] = lambda: LocalStorage(storage_dir)
     app.dependency_overrides[get_ai_client] = lambda: fake_ai
     app.dependency_overrides[get_chat_ai_client] = lambda: fake_ai
+    app.dependency_overrides[get_embedder] = lambda: fake_embedder
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

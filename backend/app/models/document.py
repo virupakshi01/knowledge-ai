@@ -11,6 +11,7 @@ from app.models.enums import DocumentStatus, DocumentVisibility, enum_column
 
 if TYPE_CHECKING:
     from app.models.department import Department
+    from app.models.document_chunk import DocumentChunk
     from app.models.user import User
 
 
@@ -55,6 +56,12 @@ class Document(IdMixin, TimestampMixin, Base):
     # Plain text pulled out of the file during processing; chat reads it instead of
     # re-parsing the PDF/DOCX on every question.
     extracted_text: Mapped[str | None] = mapped_column(Text, deferred=True)
+    # How many search chunks the document has (0 = not indexed yet).
+    chunk_count: Mapped[int] = mapped_column(default=0, server_default="0")
 
     owner: Mapped[User] = relationship()
     department: Mapped[Department | None] = relationship()
+    # Deleting a document deletes its chunks (Postgres does it via ON DELETE CASCADE).
+    chunks: Mapped[list[DocumentChunk]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )

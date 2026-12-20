@@ -113,7 +113,7 @@ def test_extract_text_from_txt_and_docx() -> None:
     buffer = BytesIO()
     document.save(buffer)
 
-    assert extract_text(buffer.getvalue(), DOCX) == "Travel policy\nBook flights 14 days ahead."
+    assert extract_text(buffer.getvalue(), DOCX) == "Travel policy\n\nBook flights 14 days ahead."
 
 
 def test_extract_text_rejects_empty_file() -> None:

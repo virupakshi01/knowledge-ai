@@ -49,7 +49,7 @@ def test_usage_and_cost_are_recorded(
     document = upload(client, token)
 
     with session_factory() as db:
-        usage = db.scalars(select(AIUsage)).one()
+        usage = db.scalars(select(AIUsage).where(AIUsage.feature == "document_insights")).one()
 
     assert str(usage.document_id) == document["id"]
     assert usage.feature == "document_insights"

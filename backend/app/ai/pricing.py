@@ -26,6 +26,9 @@ PRICES_PER_MILLION: dict[str, tuple[Decimal, Decimal, Decimal]] = {
     "gemini-3.1-flash-lite": (Decimal("0.25"), Decimal("1.50"), Decimal("0.025")),
     "gemini-3.5-flash-lite": (Decimal("0.30"), Decimal("2.50"), Decimal("0.03")),
     "gemini-4-hydrogen": (Decimal("1.50"), Decimal("7.50"), Decimal("0.075")),
+    # Gemini embeddings (input only)
+    "gemini-embedding-001": (Decimal("0.15"), Decimal("0"), Decimal("0")),
+    "gemini-embedding-2": (Decimal("0.20"), Decimal("0"), Decimal("0")),
 }
 # Anthropic only: writing to the prompt cache costs 1.25x input. Other providers report 0.
 CACHE_WRITE_MULTIPLIER = Decimal("1.25")

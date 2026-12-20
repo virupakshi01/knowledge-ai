@@ -11,6 +11,7 @@ from app.models.enums import UserRole
 def test_all_tables_registered() -> None:
     assert set(Base.metadata.tables) == {
         "ai_usage",
+        "document_chunks",
         "organizations",
         "departments",
         "users",

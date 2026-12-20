@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     chat_effort: str = "medium"  # Anthropic only
     chat_history_messages: int = 20  # earlier turns sent with each question
 
+    embedding_provider: Literal["gemini"] = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
+    chunk_size_tokens: int = 600
+    chunk_overlap_tokens: int = 100
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
