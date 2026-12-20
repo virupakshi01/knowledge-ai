@@ -254,6 +254,24 @@ td.actions button {
   color: var(--badge-dept-text);
 }
 
+/* ---------- search indexing (step 9) ---------- */
+
+.search-status {
+  margin-top: 0.2rem;
+}
+
+.search-status.ok {
+  color: #1f7a4d;
+}
+
+.notice {
+  color: #1d4ed8;
+  background: #eef2ff;
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  margin: 0 0 1rem;
+}
+
 /* ---------- chat (step 8) ---------- */
 
 .chat {

@@ -118,6 +118,9 @@ function realApi() {
     reprocessDocument: (id: string) =>
       requestJson<DocumentItem>(`/documents/${id}/process`, { method: 'POST' }),
 
+    // Org admins: re-summarize and re-index every document.
+    reindexAll: () => requestJson<{ scheduled: number }>('/documents/reindex', { method: 'POST' }),
+
     createConversation: (documentId: string) =>
       requestJson<Conversation>('/conversations', {
         method: 'POST',
@@ -194,6 +197,7 @@ function mockApi() {
         'Company-wide rules for leave, working hours, expenses and conduct. Written for all employees.',
       tags: ['policies', 'leave', 'expenses'],
       processing_error: null,
+      chunk_count: 42,
       department_id: null,
       owner_id: mockUser.id,
       created_at: new Date().toISOString(),
@@ -211,6 +215,7 @@ function mockApi() {
       summary: null,
       tags: null,
       processing_error: 'The AI service is busy. Try again in a few minutes',
+      chunk_count: 0,
       department_id: 'dept-1',
       owner_id: mockUser.id,
       created_at: new Date().toISOString(),
@@ -243,6 +248,7 @@ function mockApi() {
         summary: `Mock summary of ${file.name}.`,
         tags: ['mock'],
         processing_error: null,
+        chunk_count: 3,
         department_id: (form.get('department_id') as string) || null,
         owner_id: mockUser.id,
         created_at: new Date().toISOString(),
@@ -264,9 +270,12 @@ function mockApi() {
         summary: `Mock summary of ${doc.filename}.`,
         tags: ['mock'],
         processing_error: null,
+        chunk_count: 3,
       })
       return doc
     },
+
+    reindexAll: async () => ({ scheduled: mockDocuments.length }),
 
     downloadDocument: async (document: DocumentItem) => {
       window.alert(`Mock mode: would download "${document.filename}" here.`)

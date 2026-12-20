@@ -21,6 +21,20 @@ function isPending(doc: DocumentItem): boolean {
 
 const POLL_INTERVAL_MS = 3000
 
+// Whether "Ask the company" search can find this document yet.
+function SearchStatus({ doc }: { doc: DocumentItem }) {
+  if (doc.status !== 'ready') return null
+  return doc.chunk_count > 0 ? (
+    <div className="search-status ok" title="Indexed for Ask the company">
+      Searchable · {doc.chunk_count} section{doc.chunk_count === 1 ? '' : 's'}
+    </div>
+  ) : (
+    <div className="search-status muted" title="Use Re-index all to make it searchable">
+      Not indexed for search
+    </div>
+  )
+}
+
 // Summary, tags, or why there is none.
 function DocumentInsights({ doc }: { doc: DocumentItem }) {
   if (doc.status === 'failed') {
@@ -52,6 +66,7 @@ export function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentItem[] | null>(null)
   const [departments, setDepartments] = useState<Department[]>([])
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   // Load documents and departments once when the page opens.
   useEffect(() => {
@@ -90,6 +105,25 @@ export function DocumentsPage() {
   async function handleDownload(doc: DocumentItem) {
     try {
       await api.downloadDocument(doc)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  async function handleReindexAll() {
+    const message =
+      'Re-summarize and re-index every document for search? This calls the AI for each one.'
+    if (!window.confirm(message)) return
+    try {
+      const { scheduled } = await api.reindexAll()
+      setNotice(`Re-indexing ${scheduled} document${scheduled === 1 ? '' : 's'}…`)
+      // Show them as in progress right away; polling picks up the results.
+      const now = new Date().toISOString()
+      setDocuments(
+        (current) =>
+          current?.map((d) => ({ ...d, status: 'processing', updated_at: now }) as DocumentItem) ??
+          null,
+      )
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -134,13 +168,21 @@ export function DocumentsPage() {
     <section>
       <div className="page-header">
         <h1>Documents</h1>
-        {isAdmin(user) && (
-          <Link className="button" to="/upload">
-            Upload document
-          </Link>
-        )}
+        <div className="row">
+          {user?.role === 'org_admin' && (
+            <button type="button" className="secondary" onClick={handleReindexAll}>
+              Re-index all
+            </button>
+          )}
+          {isAdmin(user) && (
+            <Link className="button" to="/upload">
+              Upload document
+            </Link>
+          )}
+        </div>
       </div>
 
+      {notice && <p className="notice">{notice}</p>}
       {error && <p className="error">{error}</p>}
 
       {documents === null ? (
@@ -176,6 +218,7 @@ export function DocumentsPage() {
                   <td className="small">
                     v{doc.version} · {formatBytes(doc.size_bytes)}
                     <div className="muted">{formatDate(doc.updated_at)}</div>
+                    <SearchStatus doc={doc} />
                   </td>
                   <td className="actions">
                     {doc.status === 'ready' && (

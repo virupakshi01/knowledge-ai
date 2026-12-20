@@ -33,6 +33,7 @@ export interface DocumentItem {
   summary: string | null
   tags: string[] | null
   processing_error: string | null
+  chunk_count: number // sections indexed for search; 0 = not searchable yet
   department_id: string | null
   owner_id: string
   created_at: string
