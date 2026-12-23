@@ -43,16 +43,31 @@ export interface DocumentItem {
 export interface Conversation {
   id: string
   title: string
-  document_id: string
-  document_title: string
+  document_id: string | null // null = "Ask the company" (all documents you can see)
+  document_title: string | null
   created_at: string
   updated_at: string
 }
+
+// A document excerpt an "Ask the company" answer was based on. [number] appears in the answer.
+export interface Source {
+  number: number
+  document_id: string
+  document_title: string
+  section: string | null
+  similarity: number
+  cited: boolean
+}
+
+export type Feedback = 'up' | 'down'
 
 export interface ChatMessageItem {
   id: string
   role: 'user' | 'assistant'
   content: string
+  sources?: Source[] | null
+  follow_ups?: string[] | null
+  feedback?: Feedback | null
   created_at: string
 }
 
@@ -64,5 +79,12 @@ export interface ConversationDetail extends Conversation {
 export type ChatStreamEvent =
   | { type: 'start'; message_id: string }
   | { type: 'delta'; text: string }
-  | { type: 'done'; message_id: string; truncated: boolean }
+  | { type: 'sources'; sources: Source[] }
+  | {
+      type: 'done'
+      message_id: string
+      truncated: boolean
+      sources?: Source[] // "Ask the company" only
+      follow_ups?: string[]
+    }
   | { type: 'error'; message: string }

@@ -3,8 +3,11 @@ import type {
   ChatStreamEvent,
   Conversation,
   ConversationDetail,
+  ChatMessageItem,
   Department,
   DocumentItem,
+  Feedback,
+  Source,
   User,
 } from './types'
 
@@ -121,10 +124,18 @@ function realApi() {
     // Org admins: re-summarize and re-index every document.
     reindexAll: () => requestJson<{ scheduled: number }>('/documents/reindex', { method: 'POST' }),
 
-    createConversation: (documentId: string) =>
+    // documentId null = "Ask the company": questions answered from all your documents.
+    createConversation: (documentId: string | null) =>
       requestJson<Conversation>('/conversations', {
         method: 'POST',
         ...jsonBody({ document_id: documentId }),
+      }),
+
+    // Thumbs up / down on an answer; null removes it.
+    setFeedback: (conversationId: string, messageId: string, rating: Feedback | null) =>
+      requestJson<ChatMessageItem>(`/conversations/${conversationId}/messages/${messageId}/feedback`, {
+        method: 'PUT',
+        ...jsonBody({ rating }),
       }),
 
     listConversations: () => requestJson<Conversation[]>('/conversations'),
@@ -281,14 +292,14 @@ function mockApi() {
       window.alert(`Mock mode: would download "${document.filename}" here.`)
     },
 
-    createConversation: async (documentId: string): Promise<Conversation> => {
-      const doc = mockDocuments.find((d) => d.id === documentId)!
+    createConversation: async (documentId: string | null): Promise<Conversation> => {
+      const doc = mockDocuments.find((d) => d.id === documentId)
       const now = new Date().toISOString()
       const conversation: ConversationDetail = {
         id: `chat-${mockConversations.length + 1}`,
-        title: doc.title,
-        document_id: doc.id,
-        document_title: doc.title,
+        title: doc?.title ?? 'Ask the company',
+        document_id: doc?.id ?? null,
+        document_title: doc?.title ?? null,
         created_at: now,
         updated_at: now,
         messages: [],
@@ -298,6 +309,13 @@ function mockApi() {
     },
 
     listConversations: async (): Promise<Conversation[]> => mockConversations,
+
+    setFeedback: async (conversationId: string, messageId: string, rating: Feedback | null) => {
+      const conversation = mockConversations.find((c) => c.id === conversationId)!
+      const message = conversation.messages.find((m) => m.id === messageId)!
+      message.feedback = rating
+      return message
+    },
 
     getConversation: async (id: string): Promise<ConversationDetail> =>
       mockConversations.find((c) => c.id === id)!,
@@ -318,15 +336,34 @@ function mockApi() {
       const now = () => new Date().toISOString()
       conversation.messages.push({ id: `m-${Date.now()}`, role: 'user', content, created_at: now() })
       onEvent({ type: 'start', message_id: 'mock' })
-      const answer = `Mock answer about "${conversation.document_title}": the document says employees get 25 days of leave, and up to 5 unused days carry over.`
+      const askCompany = conversation.document_id === null
+      if (askCompany && conversation.title === 'Ask the company') conversation.title = content
+      const sources: Source[] = askCompany
+        ? [
+            { number: 1, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Annual leave (Page 4)', similarity: 0.82, cited: true },
+            { number: 2, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Carry-over (Page 5)', similarity: 0.74, cited: true },
+          ]
+        : []
+      if (askCompany) onEvent({ type: 'sources', sources })
+      const answer = askCompany
+        ? 'Employees get 25 days of paid leave per year [1]. Up to 5 unused days carry over to next year [2].'
+        : `Mock answer about "${conversation.document_title}": the document says employees get 25 days of leave, and up to 5 unused days carry over.`
+      const followUps = askCompany ? ['How do I request leave?', 'Who approves carry-over?'] : []
       for (const word of answer.split(' ')) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
         await new Promise((resolve) => setTimeout(resolve, 40))
         onEvent({ type: 'delta', text: word + ' ' })
       }
       const id = `m-${Date.now()}`
-      conversation.messages.push({ id, role: 'assistant', content: answer, created_at: now() })
-      onEvent({ type: 'done', message_id: id, truncated: false })
+      conversation.messages.push({
+        id,
+        role: 'assistant',
+        content: answer,
+        sources,
+        follow_ups: followUps,
+        created_at: now(),
+      })
+      onEvent({ type: 'done', message_id: id, truncated: false, sources, follow_ups: followUps })
     },
   }
 }

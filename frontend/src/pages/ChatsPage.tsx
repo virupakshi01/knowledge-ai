@@ -24,7 +24,7 @@ export function ChatsPage() {
   }, [])
 
   async function handleDelete(conversation: Conversation) {
-    if (!window.confirm(`Delete the chat about "${conversation.document_title}"?`)) return
+    if (!window.confirm(`Delete the chat "${conversation.title}"?`)) return
     try {
       await api.deleteConversation(conversation.id)
       setConversations((current) => current?.filter((c) => c.id !== conversation.id) ?? null)
@@ -44,16 +44,19 @@ export function ChatsPage() {
         <p className="muted">Loading…</p>
       ) : conversations.length === 0 ? (
         <p className="empty">
-          No chats yet. Open <Link to="/">Documents</Link> and press <strong>Chat</strong> on a
-          document.
+          No chats yet. <Link to="/ask">Ask the company</Link> a question, or open{' '}
+          <Link to="/">Documents</Link> and press <strong>Chat</strong> on a document.
         </p>
       ) : (
         <ul className="chat-list">
           {conversations.map((conversation) => (
             <li key={conversation.id}>
               <Link to={`/chats/${conversation.id}`}>
-                <strong>{conversation.document_title}</strong>
-                <span className="muted small">Last active {formatDate(conversation.updated_at)}</span>
+                <strong>{conversation.title}</strong>
+                <span className="muted small">
+                  {conversation.document_title ? 'Document chat' : 'Ask the company'} · Last active{' '}
+                  {formatDate(conversation.updated_at)}
+                </span>
               </Link>
               <button type="button" className="danger" onClick={() => handleDelete(conversation)}>
                 Delete

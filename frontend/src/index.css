@@ -447,3 +447,75 @@ td.doc-cell {
   text-align: center;
   color: var(--muted);
 }
+
+/* ---------- ask the company (step 10) ---------- */
+
+.ask {
+  max-width: 720px;
+  margin: 2rem auto;
+}
+
+.ask-form {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1.25rem 0 1rem;
+}
+
+.ask-form input {
+  flex: 1;
+  font-size: 1.05rem;
+  padding: 0.7rem 0.9rem;
+}
+
+.sources {
+  margin-top: 0.75rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid #e5e7eb;
+  white-space: normal;
+}
+
+.sources ol {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  font-size: 0.9rem;
+}
+
+.sources li {
+  margin: 0.2rem 0;
+}
+
+.source-number {
+  display: inline-block;
+  min-width: 1.4rem;
+  margin-right: 0.4rem;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #1d4ed8;
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.feedback {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+
+.feedback button {
+  padding: 0.1rem 0.45rem;
+  border: 1px solid transparent;
+  background: transparent;
+  opacity: 0.45;
+}
+
+.feedback button:hover,
+.feedback button.active {
+  opacity: 1;
+  border-color: #d1d5db;
+  background: #fff;
+}
+
+.follow-ups {
+  align-self: flex-start;
+}

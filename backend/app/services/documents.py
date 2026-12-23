@@ -12,10 +12,10 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import settings
 from app.core.errors import AppError, NotFoundError, PermissionDeniedError, UnsupportedFileTypeError
 from app.models import Department, Document, User
 from app.models.enums import DocumentStatus, DocumentVisibility, UserRole
@@ -51,7 +51,7 @@ def storage_key(organization_id: uuid.UUID, document_id: uuid.UUID, version: int
 
 
 def max_upload_bytes() -> int:
-    return get_settings().max_upload_mb * 1024 * 1024
+    return settings.max_upload_mb * 1024 * 1024
 
 
 # ---------- permission rules ----------
@@ -164,18 +164,25 @@ def upload_document(
     return document
 
 
+def visible_to(user: User) -> ColumnElement[bool]:
+    """can_view() as a SQL condition, so the database filters (lists, search)."""
+    in_org = Document.organization_id == user.organization_id
+    if user.role == UserRole.ORG_ADMIN:
+        return in_org
+    return and_(
+        in_org,
+        or_(
+            Document.visibility == DocumentVisibility.ALL_STAFF,
+            and_(
+                Document.visibility == DocumentVisibility.DEPARTMENT,
+                Document.department_id == user.department_id,
+            ),
+        ),
+    )
+
+
 def list_documents(db: Session, user: User) -> list[Document]:
-    stmt = select(Document).where(Document.organization_id == user.organization_id)
-    if user.role != UserRole.ORG_ADMIN:
-        stmt = stmt.where(
-            or_(
-                Document.visibility == DocumentVisibility.ALL_STAFF,
-                and_(
-                    Document.visibility == DocumentVisibility.DEPARTMENT,
-                    Document.department_id == user.department_id,
-                ),
-            )
-        )
+    stmt = select(Document).where(visible_to(user))
     return list(db.scalars(stmt.order_by(Document.updated_at.desc(), Document.title)))
 
 

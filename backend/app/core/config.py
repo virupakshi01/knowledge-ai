@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = 600
     chunk_overlap_tokens: int = 100
 
+    # "Ask the company": how many chunks to give the model, and how similar a chunk must be
+    # to the question (cosine similarity, 0 to 1) to count as a match. Tune with real data:
+    # the Sources list shows each match's score.
+    search_top_k: int = 6
+    search_min_similarity: float = 0.5
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

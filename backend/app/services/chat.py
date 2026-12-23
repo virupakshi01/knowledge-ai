@@ -1,4 +1,6 @@
-"""Chat with one document: conversations, history, and streaming answers.
+"""Conversations (chat with one document, or "Ask the company"), history, streaming answers.
+
+"Ask the company" answers are built in services/ask.py; the shared pieces live here.
 
 Answers stream to the browser as Server-Sent Events (SSE): a plain HTTP response that stays
 open and sends small text events as the model writes:
@@ -25,7 +27,7 @@ from app.ai.prompts import CHAT_WITH_DOCUMENT_V1
 from app.core.config import settings
 from app.core.errors import AppError, NotFoundError
 from app.models import Conversation, Document, Message, User
-from app.models.enums import DocumentStatus, MessageRole
+from app.models.enums import DocumentStatus, MessageFeedback, MessageRole
 from app.services.documents import can_view, get_visible_document
 from app.services.storage import Storage
 from app.services.usage import record_usage
@@ -38,11 +40,17 @@ STOPPED_NOTE = "\n\n(Answer stopped)"
 # ---------- conversations ----------
 
 
-def create_conversation(db: Session, user: User, document_id: uuid.UUID) -> Conversation:
-    document = get_visible_document(db, user, document_id)
-    if document.status != DocumentStatus.READY:
-        raise AppError("This document isn't ready for chat yet. Wait for its summary.")
-    conversation = Conversation(user_id=user.id, document_id=document.id, title=document.title)
+ASK_TITLE = "Ask the company"
+
+
+def create_conversation(db: Session, user: User, document_id: uuid.UUID | None) -> Conversation:
+    if document_id is None:
+        conversation = Conversation(user_id=user.id, document_id=None, title=ASK_TITLE)
+    else:
+        document = get_visible_document(db, user, document_id)
+        if document.status != DocumentStatus.READY:
+            raise AppError("This document isn't ready for chat yet. Wait for its summary.")
+        conversation = Conversation(user_id=user.id, document_id=document.id, title=document.title)
     db.add(conversation)
     db.commit()
     db.refresh(conversation)
@@ -57,17 +65,19 @@ def list_conversations(db: Session, user: User) -> list[Conversation]:
         .order_by(Conversation.updated_at.desc())
     )
     # Hide chats about documents the user can no longer see (e.g. moved to another department).
-    return [c for c in db.scalars(stmt) if can_view(user, c.document)]
+    return [c for c in db.scalars(stmt) if _may_open(user, c)]
+
+
+def _may_open(user: User, conversation: Conversation) -> bool:
+    if conversation.user_id != user.id:
+        return False
+    return conversation.document is None or can_view(user, conversation.document)
 
 
 def get_conversation(db: Session, user: User, conversation_id: uuid.UUID) -> Conversation:
     """Only the owner, and only while they can still see the document. Otherwise 404."""
     conversation = db.get(Conversation, conversation_id)
-    if (
-        conversation is None
-        or conversation.user_id != user.id
-        or not can_view(user, conversation.document)
-    ):
+    if conversation is None or not _may_open(user, conversation):
         raise NotFoundError("Conversation not found")
     return conversation
 
@@ -78,8 +88,28 @@ def delete_conversation(db: Session, user: User, conversation_id: uuid.UUID) -> 
 
 
 def check_can_chat(conversation: Conversation) -> None:
-    if conversation.document.status != DocumentStatus.READY:
+    document = conversation.document
+    if document is not None and document.status != DocumentStatus.READY:
         raise AppError("This document is being updated. Try again when it's ready.")
+
+
+def set_feedback(
+    db: Session,
+    user: User,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    rating: MessageFeedback | None,
+) -> Message:
+    """Thumbs up / down on one of the assistant's answers in the user's own conversation."""
+    conversation = get_conversation(db, user, conversation_id)
+    message = db.get(Message, message_id)
+    if message is None or message.conversation_id != conversation.id:
+        raise NotFoundError("Message not found")
+    if message.role != MessageRole.ASSISTANT:
+        raise AppError("Only answers can be rated")
+    message.feedback = rating
+    db.commit()
+    return message
 
 
 # ---------- answering ----------
@@ -99,7 +129,7 @@ def _document_text(db: Session, storage: Storage, document: Document) -> str:
     return document.extracted_text
 
 
-def _history(db: Session, conversation_id: uuid.UUID) -> list[ChatMessage]:
+def recent_history(db: Session, conversation_id: uuid.UUID) -> list[ChatMessage]:
     """The most recent turns, oldest first. Older turns are dropped to bound cost."""
     stmt = (
         select(Message)
@@ -137,7 +167,7 @@ def stream_reply(
             yield sse("error", {"message": str(exc)})
             return
 
-        history = _history(db, conversation_id)
+        history = recent_history(db, conversation_id)
         question_message = Message(
             conversation_id=conversation_id, role=MessageRole.USER, content=question
         )

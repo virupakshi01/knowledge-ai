@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, errorMessage } from '../api'
-import type { ChatMessageItem, ConversationDetail } from '../types'
+import type { ChatMessageItem, ConversationDetail, Feedback, Source } from '../types'
 
 const STOPPED_NOTE = '\n\n(Answer stopped)'
 const TRUNCATED_NOTE = '\n\n(Answer cut off: it reached the length limit.)'
@@ -12,12 +12,77 @@ const STARTER_QUESTIONS = [
   'Who is this document for?',
 ]
 
-function newMessage(role: ChatMessageItem['role'], content: string, id?: string): ChatMessageItem {
-  return { id: id ?? `local-${Date.now()}`, role, content, created_at: new Date().toISOString() }
+function newMessage(
+  role: ChatMessageItem['role'],
+  content: string,
+  extra: Partial<ChatMessageItem> = {},
+): ChatMessageItem {
+  return {
+    id: `local-${Date.now()}`,
+    role,
+    content,
+    created_at: new Date().toISOString(),
+    ...extra,
+  }
+}
+
+// The documents an answer cites, e.g. "[1] Employee Handbook · Leave › Annual leave".
+function SourceList({ sources }: { sources: Source[] }) {
+  const cited = sources.filter((s) => s.cited)
+  if (cited.length === 0) return null
+  return (
+    <div className="sources">
+      <span className="muted small">Sources</span>
+      <ol>
+        {cited.map((source) => (
+          <li key={source.number} title={`Match: ${Math.round(source.similarity * 100)}%`}>
+            <span className="source-number">{source.number}</span>
+            <strong>{source.document_title}</strong>
+            {source.section && <span className="muted"> · {source.section}</span>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function FeedbackButtons({
+  message,
+  onRate,
+}: {
+  message: ChatMessageItem
+  onRate: (rating: Feedback | null) => void
+}) {
+  if (message.id.startsWith('local-')) return null // not saved on the server
+  const rate = (rating: Feedback) => onRate(message.feedback === rating ? null : rating)
+  return (
+    <div className="feedback">
+      <button
+        type="button"
+        className={message.feedback === 'up' ? 'active' : ''}
+        aria-label="Helpful"
+        aria-pressed={message.feedback === 'up'}
+        onClick={() => rate('up')}
+      >
+        👍
+      </button>
+      <button
+        type="button"
+        className={message.feedback === 'down' ? 'active' : ''}
+        aria-label="Not helpful"
+        aria-pressed={message.feedback === 'down'}
+        onClick={() => rate('down')}
+      >
+        👎
+      </button>
+    </div>
+  )
 }
 
 export function ChatPage() {
   const { conversationId } = useParams()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [conversation, setConversation] = useState<ConversationDetail | null>(null)
   const [messages, setMessages] = useState<ChatMessageItem[]>([])
   const [draft, setDraft] = useState('')
@@ -26,6 +91,10 @@ export function ChatPage() {
   const [error, setError] = useState('')
   const abortRef = useRef<AbortController | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  // Coming from "Ask the company": the question typed there, sent once the chat loads.
+  const pendingAskRef = useRef((location.state as { ask?: string } | null)?.ask ?? null)
+
+  const askCompany = conversation !== null && conversation.document_id === null
 
   useEffect(() => {
     if (!conversationId) return
@@ -36,6 +105,12 @@ export function ChatPage() {
         if (ignore) return
         setConversation(detail)
         setMessages(detail.messages)
+        const pending = pendingAskRef.current
+        if (pending && detail.messages.length === 0) {
+          pendingAskRef.current = null
+          navigate('.', { replace: true, state: null }) // a page refresh won't ask again
+          void ask(pending)
+        }
       })
       .catch((err) => {
         if (!ignore) setError(errorMessage(err))
@@ -44,6 +119,8 @@ export function ChatPage() {
       ignore = true
       abortRef.current?.abort() // leaving the page stops an answer in progress
     }
+    // Load only when the conversation changes, not whenever `ask` or `navigate` are recreated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId])
 
   // Keep the newest text in view as messages and streamed words arrive.
@@ -62,6 +139,7 @@ export function ChatPage() {
     const controller = new AbortController()
     abortRef.current = controller
     let answer = ''
+    let sources: Source[] = []
     const removeQuestion = () =>
       setMessages((current) => current.filter((m) => m.id !== questionMessage.id))
 
@@ -70,12 +148,19 @@ export function ChatPage() {
         conversationId,
         question,
         (event) => {
-          if (event.type === 'delta') {
+          if (event.type === 'sources') {
+            sources = event.sources
+          } else if (event.type === 'delta') {
             answer += event.text
             setStreaming(answer)
           } else if (event.type === 'done') {
             const content = answer.trim() + (event.truncated ? TRUNCATED_NOTE : '')
-            setMessages((current) => [...current, newMessage('assistant', content, event.message_id)])
+            const extra = {
+              id: event.message_id,
+              sources: event.sources ?? null,
+              follow_ups: event.follow_ups ?? null,
+            }
+            setMessages((current) => [...current, newMessage('assistant', content, extra)])
           } else if (event.type === 'error') {
             // The server removed the question; put it back in the box so they can retry.
             removeQuestion()
@@ -89,7 +174,9 @@ export function ChatPage() {
       if (controller.signal.aborted) {
         // Stopped: keep what was already shown (the server saves the same).
         if (answer) {
-          setMessages((current) => [...current, newMessage('assistant', answer.trim() + STOPPED_NOTE)])
+          const content = answer.trim() + STOPPED_NOTE
+          const cited = sources.map((s) => ({ ...s, cited: answer.includes(`[${s.number}]`) }))
+          setMessages((current) => [...current, newMessage('assistant', content, { sources: cited })])
         } else {
           removeQuestion()
         }
@@ -101,6 +188,18 @@ export function ChatPage() {
     } finally {
       setStreaming(null)
       abortRef.current = null
+    }
+  }
+
+  async function rate(message: ChatMessageItem, rating: Feedback | null) {
+    if (!conversationId) return
+    try {
+      const saved = await api.setFeedback(conversationId, message.id, rating)
+      setMessages((current) =>
+        current.map((m) => (m.id === message.id ? { ...m, feedback: saved.feedback } : m)),
+      )
+    } catch (err) {
+      setError(errorMessage(err))
     }
   }
 
@@ -121,39 +220,74 @@ export function ChatPage() {
     return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>
   }
 
+  const lastMessage = messages.at(-1)
+
   return (
     <section className="chat">
       <div className="chat-header">
         <Link to="/chats" className="muted small">
           ← All chats
         </Link>
-        <h1>{conversation.document_title}</h1>
+        <h1>{conversation.document_title ?? 'Ask the company'}</h1>
       </div>
 
       <div className="chat-messages">
         {messages.length === 0 && streaming === null && (
           <div className="chat-empty">
-            <p className="muted">Ask anything about this document. Answers come only from its text.</p>
-            <div className="starters">
-              {STARTER_QUESTIONS.map((question) => (
-                <button key={question} type="button" className="secondary" onClick={() => ask(question)}>
-                  {question}
-                </button>
-              ))}
-            </div>
+            {askCompany ? (
+              <p className="muted">
+                Ask anything. Answers come from all the documents you have access to.
+              </p>
+            ) : (
+              <>
+                <p className="muted">
+                  Ask anything about this document. Answers come only from its text.
+                </p>
+                <div className="starters">
+                  {STARTER_QUESTIONS.map((question) => (
+                    <button
+                      key={question}
+                      type="button"
+                      className="secondary"
+                      onClick={() => ask(question)}
+                    >
+                      {question}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
         {messages.map((message) => (
           <div key={message.id} className={`bubble ${message.role}`}>
             {message.content}
+            {message.role === 'assistant' && (
+              <>
+                {message.sources && <SourceList sources={message.sources} />}
+                <FeedbackButtons message={message} onRate={(rating) => rate(message, rating)} />
+              </>
+            )}
           </div>
         ))}
 
         {streaming !== null && (
           <div className="bubble assistant">
-            {streaming || <span className="muted">Thinking…</span>}
+            {streaming || (
+              <span className="muted">{askCompany ? 'Searching documents…' : 'Thinking…'}</span>
+            )}
             <span className="cursor" aria-hidden="true" />
+          </div>
+        )}
+
+        {streaming === null && lastMessage?.follow_ups && lastMessage.follow_ups.length > 0 && (
+          <div className="starters follow-ups">
+            {lastMessage.follow_ups.map((question) => (
+              <button key={question} type="button" className="secondary" onClick={() => ask(question)}>
+                {question}
+              </button>
+            ))}
           </div>
         )}
         <div ref={bottomRef} />
@@ -166,7 +300,7 @@ export function ChatPage() {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask a question about this document…"
+          placeholder={askCompany ? 'Ask a follow-up question…' : 'Ask a question about this document…'}
           rows={2}
           maxLength={4000}
           disabled={streaming !== null}
