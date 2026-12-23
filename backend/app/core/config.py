@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # Longer documents are marked failed instead of being cut short (~100k tokens).
     ai_max_document_chars: int = 400_000
 
-     # Chat can use a different provider/model than summaries, e.g. cheap Groq for summaries
+    # Chat can use a different provider/model than summaries, e.g. cheap Groq for summaries
     # and Claude for answers people read closely. Empty = same as AI_PROVIDER / AI_MODEL.
     chat_provider: Literal["anthropic", "groq", "gemini"] | None = None
     chat_model: str | None = None
@@ -65,3 +65,6 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached application settings."""
     return Settings()
+
+
+settings = get_settings()
