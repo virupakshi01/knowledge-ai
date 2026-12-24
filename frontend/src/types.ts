@@ -56,6 +56,7 @@ export interface Source {
   document_title: string
   section: string | null
   similarity: number
+  snippet?: string | null // short quote from the document
   cited: boolean
 }
 
@@ -88,3 +89,24 @@ export type ChatStreamEvent =
       follow_ups?: string[]
     }
   | { type: 'error'; message: string }
+
+// Admin Insights page (GET /insights).
+export interface Insights {
+  days: number
+  questions: number
+  answered_rate: number | null
+  helpful_rate: number | null
+  feedback_up: number
+  feedback_down: number
+  ai_cost_usd: string // Decimal comes as a string
+  cost_by_feature: { feature: string; calls: number; cost_usd: string }[]
+  unanswered: { question: string; count: number; last_asked: string }[]
+  disliked: { question: string; answer: string; rated_at: string }[]
+  documents: {
+    total: number
+    searchable: number
+    processing: number
+    failed: number
+    not_indexed: number
+  }
+}

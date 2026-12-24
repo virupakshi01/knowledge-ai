@@ -7,6 +7,7 @@ import type {
   Department,
   DocumentItem,
   Feedback,
+  Insights,
   Source,
   User,
 } from './types'
@@ -123,6 +124,16 @@ function realApi() {
 
     // Org admins: re-summarize and re-index every document.
     reindexAll: () => requestJson<{ scheduled: number }>('/documents/reindex', { method: 'POST' }),
+
+    // Upload a new version of a document (same title, visibility and department).
+    replaceFile: (id: string, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return requestJson<DocumentItem>(`/documents/${id}/file`, { method: 'PUT', body: form })
+    },
+
+    // Org admins: usage, answer quality, cost and document health.
+    getInsights: (days: number) => requestJson<Insights>(`/insights?days=${days}`),
 
     // documentId null = "Ask the company": questions answered from all your documents.
     createConversation: (documentId: string | null) =>
@@ -288,6 +299,44 @@ function mockApi() {
 
     reindexAll: async () => ({ scheduled: mockDocuments.length }),
 
+    replaceFile: async (id: string, file: File): Promise<DocumentItem> => {
+      const doc = mockDocuments.find((d) => d.id === id)!
+      Object.assign(doc, {
+        filename: file.name,
+        size_bytes: file.size,
+        version: doc.version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      return doc
+    },
+
+    getInsights: async (days: number): Promise<Insights> => ({
+      days,
+      questions: 1284,
+      answered_rate: 0.91,
+      helpful_rate: 0.87,
+      feedback_up: 412,
+      feedback_down: 61,
+      ai_cost_usd: '14.20',
+      cost_by_feature: [
+        { feature: 'ask', calls: 1170, cost_usd: '9.80' },
+        { feature: 'document_insights', calls: 128, cost_usd: '3.70' },
+        { feature: 'chat', calls: 114, cost_usd: '0.50' },
+        { feature: 'ask_search', calls: 1284, cost_usd: '0.15' },
+        { feature: 'document_indexing', calls: 128, cost_usd: '0.05' },
+      ],
+      unanswered: [
+        { question: 'Parental leave for contractors?', count: 12, last_asked: new Date().toISOString() },
+        { question: 'Company car policy', count: 7, last_asked: new Date().toISOString() },
+        { question: 'Gym membership discount', count: 4, last_asked: new Date().toISOString() },
+      ],
+      disliked: [
+        { question: 'How do I set up the VPN on Linux?', answer: 'Install the client from the IT portal…', rated_at: new Date().toISOString() },
+        { question: 'When are bonuses paid?', answer: 'Bonuses are paid in March [1]…', rated_at: new Date().toISOString() },
+      ],
+      documents: { total: 128, searchable: 121, processing: 2, failed: 1, not_indexed: 4 },
+    }),
+
     downloadDocument: async (document: DocumentItem) => {
       window.alert(`Mock mode: would download "${document.filename}" here.`)
     },
@@ -340,13 +389,13 @@ function mockApi() {
       if (askCompany && conversation.title === 'Ask the company') conversation.title = content
       const sources: Source[] = askCompany
         ? [
-            { number: 1, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Annual leave (Page 4)', similarity: 0.82, cited: true },
-            { number: 2, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Carry-over (Page 5)', similarity: 0.74, cited: true },
+            { number: 1, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Annual leave (Page 4)', similarity: 0.82, snippet: 'Full-time employees receive 25 days of paid annual leave per calendar year, in addition to public holidays.', cited: true },
+            { number: 2, document_id: 'doc-1', document_title: 'Employee Handbook', section: 'Leave › Carry-over (Page 5)', similarity: 0.74, snippet: 'Up to 5 unused days carry over to the following year and must be taken by March 31.', cited: true },
           ]
         : []
       if (askCompany) onEvent({ type: 'sources', sources })
       const answer = askCompany
-        ? 'Employees get 25 days of paid leave per year [1]. Up to 5 unused days carry over to next year [2].'
+        ? 'Employees get **25 days** of paid leave per year [1].\n\n- Up to **5 unused days** carry over to next year [2].\n- Carried-over days must be used by **March 31** [2].'
         : `Mock answer about "${conversation.document_title}": the document says employees get 25 days of leave, and up to 5 unused days carry over.`
       const followUps = askCompany ? ['How do I request leave?', 'Who approves carry-over?'] : []
       for (const word of answer.split(' ')) {

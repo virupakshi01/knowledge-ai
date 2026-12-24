@@ -28,7 +28,8 @@ from app.core.config import settings
 from app.core.errors import AppError, NotFoundError
 from app.models import Conversation, Document, Message, User
 from app.models.enums import DocumentStatus, MessageFeedback, MessageRole
-from app.services.documents import can_view, get_visible_document
+from app.schemas.conversation import ConversationDetail
+from app.services.documents import can_view, get_visible_document, visible_to
 from app.services.storage import Storage
 from app.services.usage import record_usage
 
@@ -80,6 +81,23 @@ def get_conversation(db: Session, user: User, conversation_id: uuid.UUID) -> Con
     if conversation is None or not _may_open(user, conversation):
         raise NotFoundError("Conversation not found")
     return conversation
+
+
+def conversation_detail(db: Session, user: User, conversation: Conversation) -> ConversationDetail:
+    """The conversation for the API, without sources the user may no longer see.
+
+    Saved answers keep quotes from their sources. If a document was deleted, or moved to a
+    department the user isn't in, its quotes must not stay readable in old conversations.
+    """
+    detail = ConversationDetail.model_validate(conversation)
+    ids = {s.document_id for m in detail.messages for s in m.sources or []}
+    if ids:
+        stmt = select(Document.id).where(Document.id.in_(ids), visible_to(user))
+        visible = set(db.scalars(stmt))
+        for message in detail.messages:
+            if message.sources:
+                message.sources = [s for s in message.sources if s.document_id in visible]
+    return detail
 
 
 def delete_conversation(db: Session, user: User, conversation_id: uuid.UUID) -> None:

@@ -50,6 +50,17 @@ def _format_sources(hits: list[SearchHit]) -> str:
     return "\n\n".join(parts)
 
 
+SNIPPET_CHARS = 280
+
+
+def _snippet(content: str) -> str:
+    """A short quote for the Sources panel, cut at a word boundary."""
+    text = " ".join(content.split())  # one line: no headings or blank lines
+    if len(text) <= SNIPPET_CHARS:
+        return text
+    return text[:SNIPPET_CHARS].rsplit(" ", 1)[0] + "…"
+
+
 def _source_list(hits: list[SearchHit], cited: set[int] | None = None) -> list[dict[str, Any]]:
     return [
         {
@@ -58,6 +69,7 @@ def _source_list(hits: list[SearchHit], cited: set[int] | None = None) -> list[d
             "document_title": hit.document_title,
             "section": hit.section,
             "similarity": round(hit.similarity, 3),
+            "snippet": _snippet(hit.content),
             "cited": cited is not None and number in cited,
         }
         for number, hit in enumerate(hits, start=1)

@@ -1,5 +1,7 @@
 """Ask the company: permission-aware search, citations, not-found, follow-ups, feedback."""
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -8,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.ai.client import AIError
 from app.ai.prompts import NOT_FOUND_ANSWER
 from app.core.config import settings
-from app.models import AIUsage
+from app.models import AIUsage, Document
 from tests.conftest import FakeAI, FakeEmbedder, add_department, add_user, auth, signup
 from tests.test_chat import parse_sse
 
@@ -181,3 +183,32 @@ def test_feedback_on_answers(client: TestClient) -> None:
     other = signup(client, email="bob@globex.example.com", slug="globex")
     hidden = client.put(url.format(answer_id), json={"rating": "up"}, headers=auth(other))
     assert hidden.status_code == 404
+
+
+def test_sources_carry_a_short_quote(client: TestClient) -> None:
+    token = signup(client)
+    upload(client, token, "Leave policy", LEAVE)
+    events = ask(client, token, start_ask(client, token)["id"], "How many days of annual leave?")
+
+    source = events[-1][1]["sources"][0]
+    assert source["snippet"] == LEAVE.decode()
+
+
+def test_quotes_disappear_when_the_document_is_no_longer_visible(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    admin = signup(client)
+    engineering = add_department(client, admin, "Engineering")
+    employee = add_user(client, admin, "sam@acme.example.com", "employee")
+    document = upload(client, admin, "Leave policy", LEAVE)
+    conversation = start_ask(client, employee)
+    ask(client, employee, conversation["id"], "How many days of annual leave?")
+
+    # The document moves to a department the employee isn't in.
+    with session_factory() as db:
+        row = db.get(Document, uuid.UUID(document["id"]))
+        row.visibility, row.department_id = "department", uuid.UUID(engineering)
+        db.commit()
+
+    detail = client.get(f"/conversations/{conversation['id']}", headers=auth(employee)).json()
+    assert detail["messages"][-1]["sources"] == []

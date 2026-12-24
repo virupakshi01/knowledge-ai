@@ -28,6 +28,7 @@ class SourceRead(BaseModel):
     document_title: str
     section: str | None
     similarity: float
+    snippet: str | None = None  # a short quote from the chunk (older answers: none)
     cited: bool  # the answer refers to it
 
 

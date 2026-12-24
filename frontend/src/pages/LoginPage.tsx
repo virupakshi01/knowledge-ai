@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { errorMessage } from '../api'
@@ -29,9 +30,14 @@ export function LoginPage() {
 
   return (
     <div className="login">
-      <form className="card" onSubmit={handleSubmit}>
-        <h1>Knowledge AI</h1>
-        <p className="muted">Sign in to your company knowledge base</p>
+      <form className="card form" onSubmit={handleSubmit}>
+        <div className="login-brand">
+          <span className="login-logo" aria-hidden="true">
+            <Sparkles size={22} />
+          </span>
+          <h1>Knowledge AI</h1>
+          <p className="muted">Answers from your company's documents</p>
+        </div>
 
         <label>
           Email
@@ -40,6 +46,7 @@ export function LoginPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoComplete="username"
+            autoFocus
             required
           />
         </label>
@@ -54,7 +61,11 @@ export function LoginPage() {
           />
         </label>
 
-        {error && <p className="error">{error}</p>}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
         <button type="submit" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>

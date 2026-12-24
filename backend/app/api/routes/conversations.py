@@ -44,8 +44,11 @@ def list_conversations(user: CurrentUser, db: DbSession) -> list[Conversation]:
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
-def get_conversation(conversation_id: uuid.UUID, user: CurrentUser, db: DbSession) -> Conversation:
-    return chat_service.get_conversation(db, user, conversation_id)
+def get_conversation(
+    conversation_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> ConversationDetail:
+    conversation = chat_service.get_conversation(db, user, conversation_id)
+    return chat_service.conversation_detail(db, user, conversation)
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

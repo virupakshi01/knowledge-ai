@@ -15,3 +15,10 @@ export function RequireAdmin() {
   if (!isAdmin(user)) return <Navigate to="/" replace />
   return <Outlet />
 }
+
+// Org admins only (Insights). The backend checks the role too.
+export function RequireOrgAdmin() {
+  const { user } = useAuth()
+  if (user?.role !== 'org_admin') return <Navigate to="/" replace />
+  return <Outlet />
+}
