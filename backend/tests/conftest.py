@@ -164,7 +164,11 @@ def client(
     session_factory: sessionmaker[Session],
     fake_ai: FakeAI,
     fake_embedder: FakeEmbedder,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[TestClient, None, None]:
+    # Run processing jobs inside the test (no Redis, no worker). test_worker.py covers Celery.
+    monkeypatch.setattr(settings, "background_jobs", "inline")
+
     def override_get_db() -> Generator[Session, None, None]:
         db = session_factory()
         try:

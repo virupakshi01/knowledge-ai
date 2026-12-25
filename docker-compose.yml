@@ -1,7 +1,7 @@
-# Local services for developmet. Start with `docker compose up` and stop with `docker compose down`.
-# To run in detached mode, use `docker compose up -d`.
+# Local services for development. Start with: docker compose up -d
 services:
   db:
+    # Postgres 17 with the pgvector extension pre-installed (used for AI search in Phase 3)
     image: pgvector/pgvector:pg17
     container_name: knowledge-ai-db
     environment:
@@ -11,12 +11,28 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - db_data:/var/lib/postgresql/data  # Persist database data across container restarts
+      - db_data:/var/lib/postgresql/data   # keeps your data when the container restarts
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U knowledge -d knowledge_ai"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  redis:
+    # The job queue between the API and the Celery worker (Phase 4)
+    image: redis:7-alpine
+    container_name: knowledge-ai-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data   # queued jobs survive a restart
+    command: ["redis-server", "--appendonly", "yes"]   # write jobs to disk as they arrive
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   db_data:
+  redis_data:

@@ -37,3 +37,12 @@ def health_check_db(db: DbSession) -> dict[str, str]:  # noqa: B008
         "app_name": get_settings().app_name,
         "app_env": get_settings().app_env,
     }
+
+@app.get("/health/queue")
+def health_queue() -> JSONResponse:
+    """Checks the app can reach Redis, the queue between the API and the worker."""
+    try:
+        redis.Redis.from_url(settings.redis_url, socket_timeout=2).ping()
+    except redis.RedisError as exc:
+        return JSONResponse(status_code=503, content={"queue": "unavailable", "detail": str(exc)})
+    return JSONResponse(content={"queue": "ok", "mode": settings.background_jobs})

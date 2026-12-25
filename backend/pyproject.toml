@@ -20,6 +20,7 @@ dependencies = [
     "pgvector",
     "pypdf",
     "python-docx",
+    "celery[redis]",
 ]
 
 [project.optional-dependencies]
