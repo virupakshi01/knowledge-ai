@@ -1,0 +1,13 @@
+# Keep the build small and secrets out of the image.
+.env
+.env.*
+!.env.example
+storage/
+tests/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/

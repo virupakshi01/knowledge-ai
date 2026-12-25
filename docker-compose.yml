@@ -1,4 +1,27 @@
-# Local services for development. Start with: docker compose up -d
+# Two ways to use this file:
+#
+#   docker compose up -d                      only Postgres + Redis, for development
+#                                             (you run uvicorn, celery and npm yourself)
+#   docker compose --profile app up --build   the whole app in containers:
+#                                             open http://localhost:8080
+#
+# The app containers read secrets (API keys, JWT_SECRET_KEY) from backend/.env.
+# The settings under `environment:` win over .env: they point at the other containers.
+
+x-backend: &backend
+  build: ./backend
+  image: knowledge-ai-backend
+  env_file: backend/.env
+  environment:
+    DATABASE_URL: postgresql+psycopg://knowledge:knowledge@db:5432/knowledge_ai
+    REDIS_URL: redis://redis:6379/0
+    BACKGROUND_JOBS: celery
+    STORAGE_DIR: /app/storage
+    ENVIRONMENT: docker
+    DEBUG: "false"
+  profiles: ["app"]
+  restart: unless-stopped
+
 services:
   db:
     # Postgres 17 with the pgvector extension pre-installed (used for AI search in Phase 3)
@@ -33,6 +56,59 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---------- the app (profile "app") ----------
+
+  migrate:
+    # Runs once: brings the database schema up to date, then exits.
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "8000:8000"   # optional: http://localhost:8000/docs
+    volumes:
+      - storage:/app/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    # Same image as the API, different command. Scale with: --scale worker=3
+    <<: *backend
+    command: ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=2"]
+    volumes:
+      - storage:/app/storage   # same files as the API
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    image: knowledge-ai-frontend
+    profiles: ["app"]
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   db_data:
   redis_data:
+  storage:   # uploaded files, shared by api and worker
