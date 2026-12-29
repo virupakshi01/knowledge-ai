@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     search_top_k: int = 6
     search_min_similarity: float = 0.5
 
-        # Background jobs (Phase 4). "celery": the API puts jobs on a Redis queue and a separate
+    # Background jobs (Phase 4). "celery": the API puts jobs on a Redis queue and a separate
     # worker runs them (start it with: celery -A app.worker worker). "inline": run them inside
     # the API process after the response (no Redis needed; fine for quick local tries).
     background_jobs: Literal["celery", "inline"] = "celery"
