@@ -2,9 +2,14 @@
 
 Each test gets a fresh, empty in-memory SQLite database, so tests are fast, need no Docker,
 and can't affect each other. The app's get_db is swapped for one that uses this database.
+
+Set TEST_DATABASE_URL to run the same tests against real Postgres + pgvector instead (CI does
+this, so the Postgres-only code paths such as vector search are tested too). Every table in
+that database is emptied after each test, so never point it at a database you care about.
 """
 
 import math
+import os
 import re
 import zlib
 from collections.abc import Generator, Iterator
@@ -12,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -130,8 +135,33 @@ def storage_dir(tmp_path: Path) -> Path:
     return tmp_path / "storage"
 
 
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+@pytest.fixture(scope="session")
+def postgres_engine() -> Generator[Engine, None, None]:
+    """One Postgres connection pool for the whole test run, with fresh tables."""
+    assert TEST_DATABASE_URL
+    engine = create_engine(TEST_DATABASE_URL)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture
-def session_factory() -> Generator[sessionmaker[Session], None, None]:
+def session_factory(request: pytest.FixtureRequest) -> Generator[sessionmaker[Session], None, None]:
+    if TEST_DATABASE_URL:
+        engine = request.getfixturevalue("postgres_engine")
+        yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+        # Empty every table, so the next test starts clean (much faster than re-creating them).
+        tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+        with engine.begin() as connection:
+            connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        return
+
     # StaticPool + check_same_thread=False: one shared in-memory database for the whole test.
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
